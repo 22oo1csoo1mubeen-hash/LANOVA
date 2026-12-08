@@ -3,21 +3,31 @@ import { api } from '../utils/api';
 
 const AuthContext = createContext(null);
 
+function getStoredToken() {
+  try {
+    const persistentToken = localStorage.getItem('lanova_token');
+    if (persistentToken) return persistentToken;
+
+    const sessionToken = sessionStorage.getItem('lanova_token');
+    if (sessionToken) {
+      localStorage.setItem('lanova_token', sessionToken);
+      sessionStorage.removeItem('lanova_token');
+    }
+    return sessionToken;
+  } catch {
+    return null;
+  }
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [token, setToken] = useState(() => {
-    // Clear any previous legacy localStorage tokens to ensure session-only behavior
-    try {
-      localStorage.removeItem('lanova_token');
-    } catch {}
-    return sessionStorage.getItem('lanova_token');
-  });
+  const [token, setToken] = useState(getStoredToken);
   const [loading, setLoading] = useState(true);
 
-  // Restore authenticated session on page refresh (only while browser session is open)
+  // Restore the authenticated session across page and browser restarts.
   useEffect(() => {
     async function verifySession() {
-      const storedToken = sessionStorage.getItem('lanova_token');
+      const storedToken = getStoredToken();
       if (!storedToken) {
         setUser(null);
         setLoading(false);
@@ -31,6 +41,7 @@ export function AuthProvider({ children }) {
       } catch (error) {
         console.warn('[AuthContext] Session expired or invalid:', error.message);
         try {
+          localStorage.removeItem('lanova_token');
           sessionStorage.removeItem('lanova_token');
           sessionStorage.removeItem('lanova_selected_user_id');
           sessionStorage.removeItem('lanova_mobile_chat_open');
@@ -48,7 +59,8 @@ export function AuthProvider({ children }) {
 
   const login = async (username, password) => {
     const data = await api.post('/api/auth/login', { username, password });
-    sessionStorage.setItem('lanova_token', data.token);
+    localStorage.setItem('lanova_token', data.token);
+    sessionStorage.removeItem('lanova_token');
     setToken(data.token);
     setUser(data.user);
     return data.user;

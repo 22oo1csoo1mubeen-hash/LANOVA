@@ -16,7 +16,7 @@ export function generateToken(user) {
     username: user.username,
   };
 
-  const expiresIn = process.env.JWT_EXPIRES_IN || '1d';
+  const expiresIn = process.env.JWT_EXPIRES_IN || '30d';
 
   return jwt.sign(payload, secret, { expiresIn });
 }

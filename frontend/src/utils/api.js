@@ -22,7 +22,9 @@ export function getApiBaseUrl() {
 async function request(endpoint, options = {}) {
   const baseUrl = getApiBaseUrl();
   const url = `${baseUrl}${endpoint}`;
-  const token = sessionStorage.getItem('lanova_token');
+  const token =
+    localStorage.getItem('lanova_token') ||
+    sessionStorage.getItem('lanova_token');
 
   const headers = {
     'Content-Type': 'application/json',
@@ -82,7 +84,9 @@ export const api = {
   upload: async (endpoint, formData, options = {}) => {
     const baseUrl = getApiBaseUrl();
     const url = `${baseUrl}${endpoint}`;
-    const token = sessionStorage.getItem('lanova_token');
+    const token =
+      localStorage.getItem('lanova_token') ||
+      sessionStorage.getItem('lanova_token');
     const { method = 'POST', headers: extraHeaders = {}, ...fetchOptions } = options;
 
     const headers = {

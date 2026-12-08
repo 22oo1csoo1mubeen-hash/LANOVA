@@ -29,6 +29,7 @@ import {
   FileVideo,
   Reply,
   Pencil,
+  Copy,
   Check,
   Plus,
 } from 'lucide-react';
@@ -37,6 +38,7 @@ import EmojiPicker from './EmojiPicker';
 import UserInfoModal from './UserInfoModal';
 import ConfirmModal from './ConfirmModal';
 import { api, getMediaUrl } from '../utils/api';
+import { copyToClipboard } from '../utils/clipboard';
 
 /**
  * Returns icon, color, and descriptive metadata for any shared file extension
@@ -275,6 +277,7 @@ export default function ChatArea({
   const menuRef = useRef(null);
   const longPressTimerRef = useRef(null);
   const typingStopTimeoutRef = useRef(null);
+  const typingHeartbeatRef = useRef(null);
   const typingReceiverRef = useRef(null);
   const touchStartRef = useRef(null);
   const didLongPressRef = useRef(false);
@@ -289,6 +292,8 @@ export default function ChatArea({
 
   const stopTyping = useCallback(() => {
     clearTimeout(typingStopTimeoutRef.current);
+    clearInterval(typingHeartbeatRef.current);
+    typingHeartbeatRef.current = null;
     if (typingReceiverRef.current) {
       onTypingChange?.(typingReceiverRef.current, false);
       typingReceiverRef.current = null;
@@ -492,11 +497,23 @@ export default function ChatArea({
       senderId: msg.senderId,
     });
     setEditingMessage(null);
-    setInputText('');
     setReactionPickerMessageId(null);
     setReactionPickerPosition(null);
     setActiveMessageActionsId(null);
     inputRef.current?.focus();
+  };
+
+  const handleCopyMessage = async (msg) => {
+    const copyText =
+      msg.text || (msg.imageUrl ? 'Photo' : msg.fileMeta?.fileName || 'File');
+    const copied = await copyToClipboard(copyText);
+    if (!copied) {
+      alert('Could not copy this message. Please try again.');
+      return;
+    }
+    setReactionPickerMessageId(null);
+    setReactionPickerPosition(null);
+    setActiveMessageActionsId(null);
   };
 
   const handleEditThisMessage = (msg) => {
@@ -1243,9 +1260,13 @@ export default function ChatArea({
         stopTyping();
         typingReceiverRef.current = selectedUser.id;
         onTypingChange?.(selectedUser.id, true);
+        typingHeartbeatRef.current = setInterval(() => {
+          const receiverId = typingReceiverRef.current;
+          if (receiverId) onTypingChange?.(receiverId, true);
+        }, 2000);
       }
       clearTimeout(typingStopTimeoutRef.current);
-      typingStopTimeoutRef.current = setTimeout(stopTyping, 1500);
+      typingStopTimeoutRef.current = setTimeout(stopTyping, 3000);
     } else {
       stopTyping();
     }
@@ -1308,16 +1329,7 @@ export default function ChatArea({
                 className={`status-bullet ${selectedUser?.status === 'online' ? 'online' : 'offline'}`}
               />
               <span>
-                {isPeerTyping ? (
-                  <span className="chat-typing-status" role="status" aria-label="Typing">
-                    typing
-                    <span className="chat-typing-dots" aria-hidden="true">
-                      <i />
-                      <i />
-                      <i />
-                    </span>
-                  </span>
-                ) : selectedUser?.status === 'online' ? (
+                {selectedUser?.status === 'online' ? (
                   'Online'
                 ) : selectedUser?.lastSeen ? (
                   `Last active ${selectedUser.lastSeen}`
@@ -1921,6 +1933,14 @@ export default function ChatArea({
                           <div className="message-action-options">
                             <button
                               type="button"
+                              onClick={() => handleCopyMessage(msg)}
+                              title="Copy message"
+                            >
+                              <Copy size={14} />
+                              Copy
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => handleReplyToMessage(msg)}
                               title="Reply"
                             >
@@ -1966,6 +1986,20 @@ export default function ChatArea({
         </div>
       )}
     </div>
+    {isPeerTyping && (
+      <div
+        className="chat-window-typing"
+        role="status"
+        aria-label={`${selectedUser?.username || 'The other person'} is typing`}
+      >
+        <span>{selectedUser?.username || 'The other person'} is typing</span>
+        <span className="chat-typing-dots" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </span>
+      </div>
+    )}
 
     {/* Floating Scroll to Bottom Down-Arrow Button (Appears when scrolled up) */}
     {showScrollBottom && (
@@ -2001,9 +2035,9 @@ export default function ChatArea({
             <button
               type="button"
               onClick={() => {
+                if (editingMessage) setInputText('');
                 setReplyToMessage(null);
                 setEditingMessage(null);
-                setInputText('');
               }}
               aria-label="Cancel reply or edit"
               title="Cancel"
