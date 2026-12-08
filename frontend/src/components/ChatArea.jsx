@@ -147,6 +147,7 @@ function getMessageDateKey(dateStr) {
 
 const DEFAULT_REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '🫂', '🥹'];
 const RECENT_REACTION_LIMIT = 6;
+const SEARCH_PAGE_SIZE = 50;
 
 function renderLinkedText(text) {
   const linkPattern =
@@ -217,6 +218,7 @@ export default function ChatArea({
   isLoadingOlderHistory = false,
   historyPageVersion = 0,
   onLoadOlderHistory,
+  onLoadSearchMessage,
 }) {
   const [inputText, setInputText] = useState('');
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
@@ -234,6 +236,12 @@ export default function ChatArea({
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+  const [searchMatches, setSearchMatches] = useState([]);
+  const [searchTotal, setSearchTotal] = useState(0);
+  const [searchOffset, setSearchOffset] = useState(0);
+  const [isSearchLoading, setIsSearchLoading] = useState(false);
+  const [searchHasRun, setSearchHasRun] = useState(false);
+  const [searchError, setSearchError] = useState('');
 
   // More options menu & modal state
   const [showMoreMenu, setShowMoreMenu] = useState(false);
@@ -265,6 +273,9 @@ export default function ChatArea({
   const [replyToMessage, setReplyToMessage] = useState(null);
   const [editingMessage, setEditingMessage] = useState(null);
   const messagesContainerRef = useRef(null);
+  const searchRequestIdRef = useRef(0);
+  const searchTargetRequestsRef = useRef(new Set());
+  const lastScrolledSearchTargetRef = useRef(null);
   const messageActionsMenuRef = useRef(null);
   const reactionPickerElementRef = useRef(null);
   const messageActionAnchorRef = useRef(null);
@@ -399,39 +410,134 @@ export default function ChatArea({
     return groups;
   }, [sortedMessages]);
 
-  // Compute matched message IDs for in-conversation search
-  const matchedMessageIds = useMemo(() => {
-    if (!searchQuery.trim()) return [];
-    const q = searchQuery.toLowerCase().trim();
-    return sortedMessages
-      .filter((m) => m.text?.toLowerCase().includes(q))
-      .map((m) => m.id);
-  }, [sortedMessages, searchQuery]);
+  const matchedMessageIds = useMemo(
+    () => searchMatches.map((message) => message.id),
+    [searchMatches]
+  );
+
+  const resetSearch = () => {
+    searchRequestIdRef.current += 1;
+    lastScrolledSearchTargetRef.current = null;
+    setSearchMatches([]);
+    setSearchTotal(0);
+    setSearchOffset(0);
+    setActiveMatchIndex(0);
+    setIsSearchLoading(false);
+    setSearchHasRun(false);
+    setSearchError('');
+  };
+
+  const fetchSearchPage = useCallback(
+    async (query, peerId, offset, requestId, resultIndex = 0) => {
+      if (requestId !== searchRequestIdRef.current) return false;
+      setIsSearchLoading(true);
+
+      try {
+        const data = await api.get(
+          `/api/messages/${peerId}/search?q=${encodeURIComponent(query)}&limit=${SEARCH_PAGE_SIZE}&offset=${offset}`
+        );
+        if (requestId !== searchRequestIdRef.current) return false;
+        if (!Array.isArray(data?.messages) || !Number.isInteger(data.total)) {
+          throw new Error('The server returned an invalid search response.');
+        }
+
+        setSearchMatches(data.messages);
+        setSearchTotal(data.total);
+        setSearchOffset(data.offset);
+        setActiveMatchIndex(resultIndex);
+        setSearchError('');
+        setSearchHasRun(true);
+        return true;
+      } catch (error) {
+        if (requestId === searchRequestIdRef.current) {
+          setSearchMatches([]);
+          setSearchTotal(0);
+          setSearchError(`Could not search this conversation: ${error.message}`);
+          setSearchHasRun(true);
+        }
+        return false;
+      } finally {
+        if (requestId === searchRequestIdRef.current) {
+          setIsSearchLoading(false);
+        }
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    const query = searchQuery.trim();
+    const requestId = searchRequestIdRef.current + 1;
+    searchRequestIdRef.current = requestId;
+
+    if (!showSearch || !query || !selectedUser?.id) return undefined;
+
+    const timer = setTimeout(() => {
+      fetchSearchPage(query, selectedUser.id, 0, requestId);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [fetchSearchPage, searchQuery, selectedUser?.id, showSearch]);
 
   const handlePrevMatch = () => {
-    if (matchedMessageIds.length === 0) return;
-    setActiveMatchIndex((prev) =>
-      prev <= 0 ? matchedMessageIds.length - 1 : prev - 1
-    );
+    if (isSearchLoading || searchTotal === 0 || searchMatches.length === 0) return;
+    if (activeMatchIndex > 0) {
+      setActiveMatchIndex((index) => index - 1);
+      return;
+    }
+
+    const requestId = searchRequestIdRef.current;
+    const previousOffset =
+      searchOffset > 0
+        ? Math.max(0, searchOffset - SEARCH_PAGE_SIZE)
+        : Math.floor((searchTotal - 1) / SEARCH_PAGE_SIZE) * SEARCH_PAGE_SIZE;
+    const previousIndex =
+      searchOffset > 0
+        ? Math.min(SEARCH_PAGE_SIZE - 1, searchTotal - previousOffset - 1)
+        : searchTotal - previousOffset - 1;
+    fetchSearchPage(searchQuery.trim(), selectedUser.id, previousOffset, requestId, previousIndex);
   };
 
   const handleNextMatch = () => {
-    if (matchedMessageIds.length === 0) return;
-    setActiveMatchIndex((prev) =>
-      prev >= matchedMessageIds.length - 1 ? 0 : prev + 1
+    if (isSearchLoading || searchTotal === 0 || searchMatches.length === 0) return;
+    if (activeMatchIndex < searchMatches.length - 1) {
+      setActiveMatchIndex((index) => index + 1);
+      return;
+    }
+
+    const nextOffset = searchOffset + searchMatches.length;
+    const nextPageOffset = nextOffset < searchTotal ? nextOffset : 0;
+    if (nextPageOffset === searchOffset) {
+      setActiveMatchIndex(0);
+      return;
+    }
+    fetchSearchPage(
+      searchQuery.trim(),
+      selectedUser.id,
+      nextPageOffset,
+      searchRequestIdRef.current
     );
   };
 
-  // Scroll to active matched message
   useEffect(() => {
-    if (matchedMessageIds.length > 0 && matchedMessageIds[activeMatchIndex]) {
-      const targetId = matchedMessageIds[activeMatchIndex];
-      const el = document.getElementById(`msg-${targetId}`);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const target = searchMatches[activeMatchIndex];
+    if (!target) return;
+
+    const targetElement = document.getElementById(`msg-${target.id}`);
+    if (targetElement) {
+      if (lastScrolledSearchTargetRef.current !== target.id) {
+        targetElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        lastScrolledSearchTargetRef.current = target.id;
       }
+      return;
     }
-  }, [activeMatchIndex, matchedMessageIds]);
+    if (!onLoadSearchMessage || searchTargetRequestsRef.current.has(target.id)) return;
+
+    searchTargetRequestsRef.current.add(target.id);
+    onLoadSearchMessage(target.id).catch((error) => {
+      searchTargetRequestsRef.current.delete(target.id);
+      setSearchError(`Could not load the matching message: ${error.message}`);
+    });
+  }, [activeMatchIndex, messages, onLoadSearchMessage, searchMatches]);
 
   // Export current conversation transcript to a text file
   const handleExportChat = async () => {
@@ -1355,6 +1461,7 @@ export default function ChatArea({
             aria-label="Search conversation"
             title="Search conversation"
             onClick={() => {
+              if (showSearch) resetSearch();
               setShowSearch((prev) => !prev);
               setShowMoreMenu(false);
             }}
@@ -1490,24 +1597,28 @@ export default function ChatArea({
             placeholder="Search in this conversation..."
             value={searchQuery}
             onChange={(e) => {
+              resetSearch();
               setSearchQuery(e.target.value);
-              setActiveMatchIndex(0);
             }}
             className="search-inline-input"
           />
           {searchQuery.trim() && (
-            <span className="search-inline-count">
-              {matchedMessageIds.length > 0
-                ? `${activeMatchIndex + 1} of ${matchedMessageIds.length}`
-                : 'No matches'}
+            <span className="search-inline-count" role="status">
+              {isSearchLoading || !searchHasRun
+                ? 'Searching...'
+                : searchError ||
+                  (searchTotal > 0
+                    ? `${searchOffset + activeMatchIndex + 1} of ${searchTotal}`
+                    : 'No matches')}
             </span>
           )}
-          {matchedMessageIds.length > 0 && (
+          {searchTotal > 0 && (
             <div className="search-inline-nav">
               <button
                 type="button"
                 className="search-nav-arrow"
                 onClick={handlePrevMatch}
+                disabled={isSearchLoading}
                 title="Previous match"
               >
                 <ChevronUp size={15} />
@@ -1516,6 +1627,7 @@ export default function ChatArea({
                 type="button"
                 className="search-nav-arrow"
                 onClick={handleNextMatch}
+                disabled={isSearchLoading}
                 title="Next match"
               >
                 <ChevronDown size={15} />
@@ -1526,6 +1638,7 @@ export default function ChatArea({
             type="button"
             className="search-inline-close"
             onClick={() => {
+              resetSearch();
               setShowSearch(false);
               setSearchQuery('');
             }}

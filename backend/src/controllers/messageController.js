@@ -10,6 +10,44 @@ import { saveFileToGridFS } from '../utils/gridfs.js';
 const REACTION_EMOJI_PATTERN =
   /^(?:\p{Extended_Pictographic}(?:\uFE0F)?(?:\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F)?(?:\p{Emoji_Modifier})?)*|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3)$/u;
 
+const SEARCH_PAGE_SIZE = 50;
+const MESSAGE_CONTEXT_SIZE = 20;
+
+function getConversationMessageFilter(currentUserId, otherUserId) {
+  return {
+    $or: [
+      { sender: currentUserId, receiver: otherUserId },
+      { sender: otherUserId, receiver: currentUserId },
+    ],
+  };
+}
+
+async function getConversationContext(req, res) {
+  const currentUserId = req.user.id;
+  const { userId: otherUserId } = req.params;
+
+  if (!mongoose.Types.ObjectId.isValid(otherUserId)) {
+    res.status(400).json({ message: 'Invalid recipient user ID format' });
+    return null;
+  }
+
+  const otherUser = await User.findById(otherUserId).select('_id');
+  if (!otherUser) {
+    res.status(404).json({ message: 'User not found' });
+    return null;
+  }
+  if (otherUserId === currentUserId) {
+    res.status(400).json({ message: 'Cannot open a conversation with yourself' });
+    return null;
+  }
+
+  return {
+    currentUserId,
+    otherUserId,
+    queryFilter: getConversationMessageFilter(currentUserId, otherUserId),
+  };
+}
+
 /**
  * Message Controller — LANOVA
  * Handles REST conversation history retrieval, file/image uploads,
@@ -18,29 +56,9 @@ const REACTION_EMOJI_PATTERN =
 
 export async function getConversation(req, res, next) {
   try {
-    const currentUserId = req.user.id;
-    const { userId: otherUserId } = req.params;
-
-    // Validate that the other user ID is a valid MongoDB ObjectId
-    if (!mongoose.Types.ObjectId.isValid(otherUserId)) {
-      return res.status(400).json({ message: 'Invalid recipient user ID format' });
-    }
-
-    // Check if other user exists
-    const otherUser = await User.findById(otherUserId);
-    if (!otherUser) {
-      return res.status(404).json({ message: 'User not found' });
-    }
-    if (otherUserId === currentUserId) {
-      return res.status(400).json({ message: 'Cannot open a conversation with yourself' });
-    }
-
-    const queryFilter = {
-      $or: [
-        { sender: currentUserId, receiver: otherUserId },
-        { sender: otherUserId, receiver: currentUserId },
-      ],
-    };
+    const context = await getConversationContext(req, res);
+    if (!context) return;
+    const { currentUserId, otherUserId, queryFilter } = context;
 
     const isUnboundedRequest = req.query.limit === 'all';
     const requestedLimit = Number.parseInt(req.query.limit, 10);
@@ -120,6 +138,121 @@ export async function getConversation(req, res, next) {
       nextCursor: hasMore && messages.length ? messages[0]._id.toString() : null,
       wallpaper: conversation?.wallpaper?.url ? conversation.wallpaper : null,
       wallpaperUpdatedAt: conversation?.wallpaperUpdatedAt || null,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function searchConversation(req, res, next) {
+  try {
+    const context = await getConversationContext(req, res);
+    if (!context) return;
+    const { queryFilter } = context;
+    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!query || query.length > 100) {
+      return res.status(400).json({ message: 'Search query must be between 1 and 100 characters' });
+    }
+
+    const offset = req.query.offset === undefined ? 0 : Number(req.query.offset);
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > 2147483647) {
+      return res.status(400).json({ message: 'Invalid search result offset' });
+    }
+    const requestedLimit = req.query.limit === undefined ? SEARCH_PAGE_SIZE : Number(req.query.limit);
+    if (!Number.isInteger(requestedLimit) || requestedLimit < 1) {
+      return res.status(400).json({ message: 'Invalid search result limit' });
+    }
+    const limit = Math.min(requestedLimit, SEARCH_PAGE_SIZE);
+    const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const searchFilter = {
+      $and: [
+        queryFilter,
+        { content: { $regex: escapedQuery, $options: 'i' } },
+      ],
+    };
+
+    const [results, total] = await Promise.all([
+      Message.find(searchFilter)
+        .select('_id content createdAt')
+        .sort({ createdAt: 1, _id: 1 })
+        .skip(offset)
+        .limit(limit)
+        .lean(),
+      Message.countDocuments(searchFilter),
+    ]);
+
+    return res.status(200).json({
+      messages: results.map((message) => ({
+        id: message._id.toString(),
+        content: message.content,
+        createdAt: message.createdAt,
+      })),
+      total,
+      offset,
+      hasMore: offset + results.length < total,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getMessageContext(req, res, next) {
+  try {
+    const context = await getConversationContext(req, res);
+    if (!context) return;
+    const { queryFilter } = context;
+    const { messageId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(messageId)) {
+      return res.status(400).json({ message: 'Invalid message ID format' });
+    }
+
+    const target = await Message.findOne({ _id: messageId, ...queryFilter });
+    if (!target) {
+      return res.status(404).json({ message: 'Message not found in this conversation' });
+    }
+
+    const beforeFilter = {
+      $and: [
+        queryFilter,
+        {
+          $or: [
+            { createdAt: { $lt: target.createdAt } },
+            { createdAt: target.createdAt, _id: { $lt: target._id } },
+          ],
+        },
+      ],
+    };
+    const afterFilter = {
+      $and: [
+        queryFilter,
+        {
+          $or: [
+            { createdAt: { $gt: target.createdAt } },
+            { createdAt: target.createdAt, _id: { $gt: target._id } },
+          ],
+        },
+      ],
+    };
+    const [olderMessages, newerMessages] = await Promise.all([
+      Message.find(beforeFilter)
+        .sort({ createdAt: -1, _id: -1 })
+        .limit(MESSAGE_CONTEXT_SIZE + 1),
+      Message.find(afterFilter)
+        .sort({ createdAt: 1, _id: 1 })
+        .limit(MESSAGE_CONTEXT_SIZE + 1),
+    ]);
+    const hasMoreBefore = olderMessages.length > MESSAGE_CONTEXT_SIZE;
+    const hasMoreAfter = newerMessages.length > MESSAGE_CONTEXT_SIZE;
+    const messages = [
+      ...olderMessages.slice(0, MESSAGE_CONTEXT_SIZE).reverse(),
+      target,
+      ...newerMessages.slice(0, MESSAGE_CONTEXT_SIZE),
+    ];
+
+    return res.status(200).json({
+      messages: messages.map((message) => message.toJSON()),
+      hasMoreBefore,
+      hasMoreAfter,
     });
   } catch (error) {
     next(error);

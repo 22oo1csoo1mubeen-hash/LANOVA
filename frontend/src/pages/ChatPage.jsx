@@ -845,6 +845,36 @@ export default function ChatPage() {
     },
     [conversations, hasMoreHistory, user?.id]
   );
+  const loadSearchMessage = useCallback(
+    async (messageId) => {
+      const conversationUserId = selectedUserId;
+      if (!conversationUserId) return;
+
+      const data = await api.get(
+        `/api/messages/${conversationUserId}/around/${encodeURIComponent(messageId)}`
+      );
+      if (!Array.isArray(data?.messages)) {
+        throw new Error('The server returned an invalid message context response.');
+      }
+
+      const contextMessages = data.messages.map((message) => formatMessage(message, user?.id));
+      setConversations((prev) => {
+        const merged = new Map(
+          (prev[conversationUserId] || []).map((message) => [message.id, message])
+        );
+        contextMessages.forEach((message) => merged.set(message.id, message));
+        return {
+          ...prev,
+          [conversationUserId]: sortMessagesChronologically([...merged.values()]),
+        };
+      });
+      setHasMoreHistory((prev) => ({
+        ...prev,
+        [conversationUserId]: Boolean(prev[conversationUserId] || data.hasMoreBefore),
+      }));
+    },
+    [selectedUserId, user?.id]
+  );
   const setSharedWallpaper = useCallback(
     async (file) => {
       if (!selectedUserId || !file) return;
@@ -953,6 +983,7 @@ export default function ChatPage() {
         isLoadingOlderHistory={Boolean(loadingOlderHistory[selectedUser?.id])}
         historyPageVersion={historyPageVersions[selectedUser?.id] || 0}
         onLoadOlderHistory={loadSelectedOlderHistory}
+        onLoadSearchMessage={loadSearchMessage}
       />
     </div>
   );

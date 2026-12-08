@@ -1,6 +1,8 @@
 import express from 'express';
 import {
   getConversation,
+  searchConversation,
+  getMessageContext,
   uploadImage,
   uploadFile,
   clearConversation,
@@ -29,6 +31,10 @@ router.post('/item/:messageId/reactions', authenticateToken, toggleMessageReacti
 // Shared, persistent wallpaper for a one-to-one conversation
 router.put('/:userId/wallpaper', authenticateToken, handleImageUpload, setConversationWallpaper);
 router.delete('/:userId/wallpaper', authenticateToken, removeConversationWallpaper);
+
+// Search all messages in a conversation and load context around a selected result
+router.get('/:userId/search', authenticateToken, searchConversation);
+router.get('/:userId/around/:messageId', authenticateToken, getMessageContext);
 
 // Retrieve conversation history with a specific user
 router.get('/:userId', authenticateToken, getConversation);

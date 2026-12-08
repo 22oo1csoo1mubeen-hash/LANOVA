@@ -46,7 +46,8 @@ LANOVA is a private, real-time messaging application for desktop and mobile brow
 - Drop files into the conversation or paste supported images from the clipboard.
 - Open shared images in a viewer and download attachments.
 - Web links in messages are clickable.
-- Search within a conversation and export its message history as a text transcript.
+- Search the full conversation history, including older messages not currently loaded, navigate paged results, and jump to a match with surrounding context.
+- Export the complete message history as a text transcript.
 - Delete an individual message or clear the conversation.
 
 ### Message interactions

@@ -284,6 +284,36 @@ async function runTests() {
     const [nextMessageAck] = await Promise.all([nextMessageSentPromise, nextMessageReceivedPromise]);
     assert(nextMessageAck.status === 'saved', 'A second message is saved before the read-through receipt');
 
+    const newestHistoryPage = await request(`/api/messages/${userAId}?limit=1`, {
+      headers: { Authorization: `Bearer ${tokenB}` },
+    });
+    assert(
+      newestHistoryPage.data.messages.length === 1 &&
+        newestHistoryPage.data.messages[0].id === nextMessageAck.id &&
+        !newestHistoryPage.data.messages.some((message) => message.id === sentAck.id),
+      'Paginated history omits older messages from the newest page'
+    );
+
+    const oldMessageSearch = await request(
+      `/api/messages/${userAId}/search?q=${encodeURIComponent('Welcome to LANOVA.')}`,
+      { headers: { Authorization: `Bearer ${tokenB}` } }
+    );
+    assert(oldMessageSearch.status === 200, 'Conversation search succeeds for older messages');
+    assert(
+      oldMessageSearch.data.messages.some((message) => message.id === sentAck.id),
+      'Conversation search finds a matching message outside the loaded history page'
+    );
+
+    const oldMessageContext = await request(
+      `/api/messages/${userAId}/around/${sentAck.id}`,
+      { headers: { Authorization: `Bearer ${tokenB}` } }
+    );
+    assert(
+      oldMessageContext.status === 200 &&
+        oldMessageContext.data.messages.some((message) => message.id === sentAck.id),
+      'Message context endpoint loads a searched message for navigation'
+    );
+
     const deliveredReceiptPromise = waitForEvent(wsA, 'messages:receipt');
     wsB.send(JSON.stringify({
       type: 'message:delivered',
