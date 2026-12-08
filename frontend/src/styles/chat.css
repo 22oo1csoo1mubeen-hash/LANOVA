@@ -892,13 +892,14 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
   overflow: hidden;
   width: 100%;
 }
 
 .chat-window-typing {
+  grid-row: 2;
   display: inline-flex;
   align-self: flex-start;
   flex: 0 0 auto;
@@ -928,6 +929,7 @@
 }
 
 .chat-messages-container {
+  grid-row: 1;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -2049,8 +2051,8 @@
     position: relative;
     flex: 1;
     min-height: 0;
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
     overflow: hidden;
     width: 100%;
   }
