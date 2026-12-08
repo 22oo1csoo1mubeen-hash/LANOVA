@@ -899,11 +899,11 @@
 }
 
 .chat-window-typing {
-  position: absolute;
-  left: 18px;
-  bottom: 12px;
-  z-index: 20;
   display: inline-flex;
+  align-self: flex-start;
+  flex: 0 0 auto;
+  max-width: calc(100% - 36px);
+  margin: 0 18px 10px;
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
@@ -915,6 +915,12 @@
   font-size: 0.75rem;
   pointer-events: none;
   animation: scrollBtnEntrance 0.22s ease-out both;
+}
+
+.chat-window-typing > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chat-window-typing .chat-typing-dots {
@@ -2064,8 +2070,8 @@
   }
 
   .chat-window-typing {
-    left: 14px;
-    bottom: 10px;
+    max-width: calc(100% - 28px);
+    margin: 0 14px 8px;
   }
 
   .chat-scroll-bottom-btn {

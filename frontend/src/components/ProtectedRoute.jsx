@@ -6,10 +6,10 @@ import { useAuth } from '../context/AuthContext';
  * Shows a dark glass loading state while session verification is in progress.
  */
 export default function ProtectedRoute() {
-  const { user, loading } = useAuth();
+  const { user, loading, sessionError, retrySession } = useAuth();
   const location = useLocation();
 
-  if (loading) {
+  if (loading || sessionError) {
     return (
       <div className="lanova-app-viewport">
         <div className="lanova-app-bg" aria-hidden="true" />
@@ -25,19 +25,44 @@ export default function ProtectedRoute() {
             fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
           }}
         >
-          <div
-            style={{
-              width: '40px',
-              height: '40px',
-              borderRadius: '50%',
-              border: '2.5px solid rgba(194, 241, 53, 0.2)',
-              borderTopColor: '#c2f135',
-              animation: 'spin 0.8s linear infinite',
-            }}
-          />
-          <span style={{ fontSize: '0.9rem', color: 'rgba(255, 255, 255, 0.65)' }}>
-            Verifying network session...
-          </span>
+          {loading ? (
+            <>
+              <div
+                style={{
+                  width: '40px',
+                  height: '40px',
+                  borderRadius: '50%',
+                  border: '2.5px solid rgba(194, 241, 53, 0.2)',
+                  borderTopColor: '#c2f135',
+                  animation: 'spin 0.8s linear infinite',
+                }}
+              />
+              <span style={{ fontSize: '0.9rem', color: 'rgba(255, 255, 255, 0.65)' }}>
+                Verifying saved session...
+              </span>
+            </>
+          ) : (
+            <>
+              <span style={{ fontSize: '0.9rem', color: 'rgba(255, 255, 255, 0.75)' }}>
+                {sessionError}
+              </span>
+              <button
+                type="button"
+                onClick={retrySession}
+                style={{
+                  padding: '10px 18px',
+                  border: 0,
+                  borderRadius: '999px',
+                  background: '#c2f135',
+                  color: '#10170c',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Retry
+              </button>
+            </>
+          )}
           <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
         </div>
       </div>
