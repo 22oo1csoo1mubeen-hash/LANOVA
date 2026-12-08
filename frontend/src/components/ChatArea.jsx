@@ -1992,7 +1992,6 @@ export default function ChatArea({
         role="status"
         aria-label={`${selectedUser?.username || 'The other person'} is typing`}
       >
-        <span>{selectedUser?.username || 'The other person'} is typing</span>
         <span className="chat-typing-dots" aria-hidden="true">
           <i />
           <i />
