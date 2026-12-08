@@ -1025,6 +1025,12 @@ export default function ChatArea({
     });
   }, [scrollToBottom]);
 
+  useEffect(() => {
+    if (isPeerTyping && isNearBottomRef.current) {
+      forceScrollToBottom('smooth');
+    }
+  }, [isPeerTyping, forceScrollToBottom]);
+
   // 1. Whenever a chat is opened (switching conversation or opening on mobile/laptop):
   // Instantly open at the most recent messages so the user doesn't need to scroll down
   useEffect(() => {
@@ -1985,20 +1991,20 @@ export default function ChatArea({
           ))}
         </div>
       )}
-    </div>
-    {isPeerTyping && (
-      <div
-        className="chat-window-typing"
-        role="status"
-        aria-label={`${selectedUser?.username || 'The other person'} is typing`}
-      >
-        <span className="chat-typing-dots" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </span>
+        {isPeerTyping && (
+          <div
+            className="chat-window-typing"
+            role="status"
+            aria-label={`${selectedUser?.username || 'The other person'} is typing`}
+          >
+            <span className="chat-typing-dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+          </div>
+        )}
       </div>
-    )}
 
     {/* Floating Scroll to Bottom Down-Arrow Button (Appears when scrolled up) */}
     {showScrollBottom && (

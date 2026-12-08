@@ -892,22 +892,20 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   width: 100%;
 }
 
 .chat-window-typing {
-  grid-row: 2;
-  justify-self: start;
   display: flex;
   align-self: flex-start;
   flex: 0 0 auto;
   width: 52px;
   height: 36px;
   box-sizing: border-box;
-  margin: 8px 0 12px 24px;
+  margin: 0;
   align-items: center;
   justify-content: center;
   padding: 0 10px;
@@ -931,7 +929,6 @@
 }
 
 .chat-messages-container {
-  grid-row: 1;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -2053,8 +2050,8 @@
     position: relative;
     flex: 1;
     min-height: 0;
-    display: grid;
-    grid-template-rows: minmax(0, 1fr) auto;
+    display: flex;
+    flex-direction: column;
     overflow: hidden;
     width: 100%;
   }
@@ -2074,7 +2071,7 @@
   }
 
   .chat-window-typing {
-    margin: 8px 0 10px 14px;
+    margin: 0;
   }
 
   .chat-scroll-bottom-btn {
