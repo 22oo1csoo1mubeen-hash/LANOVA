@@ -272,7 +272,9 @@ export default function ChatArea({
   const [reactionPickerMessageId, setReactionPickerMessageId] = useState(null);
   const [replyToMessage, setReplyToMessage] = useState(null);
   const [editingMessage, setEditingMessage] = useState(null);
+  const [messageNavigationVersion, setMessageNavigationVersion] = useState(0);
   const messagesContainerRef = useRef(null);
+  const pendingMessageNavigationIdRef = useRef(null);
   const searchRequestIdRef = useRef(0);
   const searchTargetRequestsRef = useRef(new Set());
   const lastScrolledSearchTargetRef = useRef(null);
@@ -538,6 +540,37 @@ export default function ChatArea({
       setSearchError(`Could not load the matching message: ${error.message}`);
     });
   }, [activeMatchIndex, messages, onLoadSearchMessage, searchMatches]);
+
+  useEffect(() => {
+    const pendingMessageId = pendingMessageNavigationIdRef.current;
+    if (!pendingMessageId) return;
+    const targetElement = document.getElementById(`msg-${pendingMessageId}`);
+    if (!targetElement) return;
+
+    targetElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    pendingMessageNavigationIdRef.current = null;
+  }, [messageNavigationVersion, messages]);
+
+  const navigateToMessage = useCallback(
+    async (messageId) => {
+      const targetElement = document.getElementById(`msg-${messageId}`);
+      if (targetElement) {
+        targetElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+
+      if (!onLoadSearchMessage) return;
+      try {
+        await onLoadSearchMessage(messageId);
+        pendingMessageNavigationIdRef.current = messageId;
+        setMessageNavigationVersion((version) => version + 1);
+      } catch (error) {
+        console.error(`[ChatArea] Could not load referenced message ${messageId}:`, error);
+        window.alert(`Could not load the referenced message: ${error.message}`);
+      }
+    },
+    [onLoadSearchMessage]
+  );
 
   // Export current conversation transcript to a text file
   const handleExportChat = async () => {
@@ -1783,11 +1816,8 @@ export default function ChatArea({
                         <button
                           type="button"
                           className="message-reply-quote"
-                          onClick={() => {
-                            document
-                              .getElementById(`msg-${msg.replyTo.messageId}`)
-                              ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                          }}
+                          onClick={() => navigateToMessage(msg.replyTo.messageId)}
+                          title="Jump to original message"
                         >
                           <span>
                             {msg.replyTo.senderId === currentUserId
