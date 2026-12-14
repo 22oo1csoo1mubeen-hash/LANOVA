@@ -267,9 +267,14 @@ async function runTests() {
     const peerDeleteEvent = await peerDeleteEventPromise;
     assert(peerDeleteEvent.messageId === fileMessageId, 'Peer received real-time message:deleted event over WebSocket');
 
-    // Verify file was removed from disk
+    // Verify file was removed from disk AND GridFS (GET /uploads/... returns 404)
     const diskPath = path.resolve('uploads', path.basename(pdfData.fileUrl));
     assert(!fs.existsSync(diskPath), 'Associated uploaded file was deleted from disk upon message deletion');
+    const deletedFileFetch = await fetch(`${BASE_URL}${pdfData.fileUrl}`);
+    assert(
+      deletedFileFetch.status === 404,
+      'Associated uploaded file was deleted from GridFS database upon message deletion'
+    );
 
     // 8. Test Delete Entire Chat (DELETE /api/messages/:userId) with real-time peer event
     console.log('\n--- Testing delete entire chat with peer notification ---');

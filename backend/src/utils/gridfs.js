@@ -2,12 +2,20 @@ import mongoose from 'mongoose';
 import fs from 'fs';
 
 let bucket = null;
+let bucketDb = null;
 
 export function getGridFSBucket() {
-  if (!bucket && mongoose.connection?.db) {
-    bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, {
+  const db = mongoose.connection?.db;
+  if (!db) {
+    bucket = null;
+    bucketDb = null;
+    return null;
+  }
+  if (!bucket || bucketDb !== db) {
+    bucket = new mongoose.mongo.GridFSBucket(db, {
       bucketName: 'uploads',
     });
+    bucketDb = db;
   }
   return bucket;
 }
@@ -44,13 +52,17 @@ export async function saveFileToGridFS(filename, localFilePath, mimeType) {
 export async function deleteFileFromGridFS(filename) {
   try {
     const gfs = getGridFSBucket();
-    if (!gfs) return;
+    const db = mongoose.connection?.db;
+    if (!gfs || !db) return false;
 
     const files = await gfs.find({ filename }).toArray();
     for (const file of files) {
-      await gfs.delete(file._id).catch(() => {});
+      await gfs.delete(file._id);
+      await db.collection('uploads.chunks').deleteMany({ files_id: file._id });
     }
+    return true;
   } catch (err) {
     console.warn(`[GridFS] Failed to delete ${filename} from GridFS:`, err.message);
+    return false;
   }
 }

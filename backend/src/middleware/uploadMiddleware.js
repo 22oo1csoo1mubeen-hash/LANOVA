@@ -138,18 +138,21 @@ export function handleFileUpload(req, res, next) {
 }
 
 /**
- * Safely delete an uploaded file from backend/uploads disk storage.
+ * Safely delete an uploaded file from backend/uploads disk storage and MongoDB GridFS.
  * @param {string} relativeUrl E.g. "/uploads/file-1234.pdf"
  */
-export function deleteUploadedFile(relativeUrl) {
+export async function deleteUploadedFile(relativeUrl) {
   if (!relativeUrl || typeof relativeUrl !== 'string') return;
   try {
-    const fileName = path.basename(relativeUrl);
+    const cleanUrl = relativeUrl.split('?')[0];
+    const fileName = path.basename(cleanUrl);
+    if (!fileName) return;
+
     const filePath = path.join(UPLOADS_DIR, fileName);
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
     }
-    deleteFileFromGridFS(fileName).catch(() => {});
+    await deleteFileFromGridFS(fileName);
   } catch (err) {
     console.warn(`[File Cleanup] Could not delete file ${relativeUrl}:`, err.message);
   }

@@ -48,6 +48,23 @@ async function getConversationContext(req, res) {
   };
 }
 
+async function deleteUnreferencedMediaUrls(urls) {
+  const uniqueUrls = [...new Set(urls.filter((url) => typeof url === 'string' && url.length > 0))];
+  if (uniqueUrls.length === 0) return;
+
+  await Promise.all(
+    uniqueUrls.map(async (url) => {
+      const [stillReferencedInMsg, stillUsedAsWallpaper] = await Promise.all([
+        Message.exists({ $or: [{ imageUrl: url }, { fileUrl: url }] }),
+        Conversation.exists({ 'wallpaper.url': url }),
+      ]);
+      if (!stillReferencedInMsg && !stillUsedAsWallpaper) {
+        await deleteUploadedFile(url);
+      }
+    })
+  );
+}
+
 /**
  * Message Controller — LANOVA
  * Handles REST conversation history retrieval, file/image uploads,
@@ -273,7 +290,7 @@ export async function setConversationWallpaper(req, res, next) {
 
     const otherUser = await User.findById(otherUserId).select('_id');
     if (!otherUser) {
-      deleteUploadedFile(`/uploads/${req.file.filename}`);
+      await deleteUploadedFile(`/uploads/${req.file.filename}`);
       return res.status(404).json({ message: 'User not found' });
     }
 
@@ -284,7 +301,7 @@ export async function setConversationWallpaper(req, res, next) {
       req.file.mimetype
     );
     if (!persisted) {
-      deleteUploadedFile(fileUrl);
+      await deleteUploadedFile(fileUrl);
       return res.status(503).json({ message: 'Wallpaper storage is temporarily unavailable' });
     }
 
@@ -332,14 +349,14 @@ export async function setConversationWallpaper(req, res, next) {
     connectionManager.sendToUser(otherUserId, event);
 
     if (previousConversation?.wallpaper?.url && previousConversation.wallpaper.url !== fileUrl) {
-      deleteUploadedFile(previousConversation.wallpaper.url);
+      await deleteUploadedFile(previousConversation.wallpaper.url);
     }
     return res.status(200).json({
       wallpaper,
       wallpaperUpdatedAt: updatedAt.toISOString(),
     });
   } catch (error) {
-    if (req.file && !wallpaperSaved) deleteUploadedFile(`/uploads/${req.file.filename}`);
+    if (req.file && !wallpaperSaved) await deleteUploadedFile(`/uploads/${req.file.filename}`);
     next(error);
   }
 }
@@ -383,7 +400,7 @@ export async function removeConversationWallpaper(req, res, next) {
       },
     });
 
-    if (previousUrl) deleteUploadedFile(previousUrl);
+    if (previousUrl) await deleteUploadedFile(previousUrl);
     return res.status(200).json({ wallpaper: null, wallpaperUpdatedAt: updatedAt });
   } catch (error) {
     next(error);
@@ -403,7 +420,7 @@ export async function uploadImage(req, res, next) {
     const relativeUrl = `/uploads/${req.file.filename}`;
 
     // Persist to MongoDB GridFS for permanence across container rebuilds/restarts (e.g. Render)
-    saveFileToGridFS(req.file.filename, req.file.path, req.file.mimetype).catch(() => {});
+    await saveFileToGridFS(req.file.filename, req.file.path, req.file.mimetype);
 
     return res.status(201).json({
       success: true,
@@ -433,7 +450,7 @@ export async function uploadFile(req, res, next) {
     const ext = path.extname(req.file.originalname).toLowerCase();
 
     // Persist to MongoDB GridFS for permanence across container rebuilds/restarts (e.g. Render)
-    saveFileToGridFS(req.file.filename, req.file.path, req.file.mimetype).catch(() => {});
+    await saveFileToGridFS(req.file.filename, req.file.path, req.file.mimetype);
 
     return res.status(201).json({
       success: true,
@@ -478,17 +495,19 @@ export async function clearConversation(req, res, next) {
       ],
     };
 
-    // 1. Find all messages to clean up stored files on disk
-    const messagesToDelete = await Message.find(conversationFilter).select(
-      'imageUrl fileUrl'
-    );
+    // 1. Collect all attached media URLs before deleting conversation messages
+    const messagesToDelete = await Message.find(conversationFilter)
+      .select('imageUrl fileUrl')
+      .lean();
+    const mediaUrls = [];
     for (const msg of messagesToDelete) {
-      if (msg.imageUrl) deleteUploadedFile(msg.imageUrl);
-      if (msg.fileUrl) deleteUploadedFile(msg.fileUrl);
+      if (msg.imageUrl) mediaUrls.push(msg.imageUrl);
+      if (msg.fileUrl) mediaUrls.push(msg.fileUrl);
     }
 
-    // 2. Delete all messages exchanged between the two users
+    // 2. Delete all messages exchanged between the two users, then delete unreferenced files from disk + GridFS
     const result = await Message.deleteMany(conversationFilter);
+    await deleteUnreferencedMediaUrls(mediaUrls);
 
     // 3. Notify the peer in real-time over WebSocket if online
     connectionManager.sendToUser(otherUserId, {
@@ -535,11 +554,12 @@ export async function deleteMessage(req, res, next) {
       return res.status(403).json({ message: 'Not authorized to delete this message' });
     }
 
-    // Remove file from disk if present
-    if (message.imageUrl) deleteUploadedFile(message.imageUrl);
-    if (message.fileUrl) deleteUploadedFile(message.fileUrl);
+    const mediaUrls = [];
+    if (message.imageUrl) mediaUrls.push(message.imageUrl);
+    if (message.fileUrl) mediaUrls.push(message.fileUrl);
 
     await Message.deleteOne({ _id: message._id });
+    await deleteUnreferencedMediaUrls(mediaUrls);
 
     // Notify peer in real time if online
     const peerId = senderId === currentUserId ? receiverId : senderId;
