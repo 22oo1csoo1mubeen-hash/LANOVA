@@ -11,18 +11,36 @@ class ConnectionManager {
     this.userSockets = new Map();
     // WeakMap<WebSocket, userId: string>
     this.socketToUser = new WeakMap();
+    // WeakMap<WebSocket, boolean> — true only while client tab/app is visible on-screen
+    this.socketActive = new WeakMap();
+  }
+
+  hasActiveOpenSocket(userId, excludeSocket = null) {
+    const sockets = this.userSockets.get(userId.toString());
+    if (!sockets) return false;
+    for (const socket of sockets) {
+      if (
+        socket !== excludeSocket &&
+        socket.readyState === WebSocket.OPEN &&
+        this.socketActive.get(socket) !== false
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
    * Register a new authenticated WebSocket connection for a user.
    * @param {string} userId
    * @param {WebSocket} ws
+   * @param {boolean} [isActive=true]
    * @returns {boolean} isFirstConnection (true if the user was previously offline)
    */
-  addConnection(userId, ws) {
+  addConnection(userId, ws, isActive = true) {
     const id = userId.toString();
+    const wasOnline = this.hasActiveOpenSocket(id);
     const existing = this.userSockets.get(id);
-    const isFirstConnection = !existing || existing.size === 0;
 
     if (!existing) {
       this.userSockets.set(id, new Set([ws]));
@@ -31,7 +49,31 @@ class ConnectionManager {
     }
 
     this.socketToUser.set(ws, id);
-    return isFirstConnection;
+    this.socketActive.set(ws, Boolean(isActive));
+    return Boolean(isActive) && !wasOnline;
+  }
+
+  /**
+   * Update foreground/visibility presence for an active WebSocket connection.
+   * @param {WebSocket} ws
+   * @param {boolean} isActive
+   * @returns {{ userId: string|null, becameOnline: boolean, becameOffline: boolean }}
+   */
+  setSocketActive(ws, isActive) {
+    const userId = this.socketToUser.get(ws);
+    if (!userId) {
+      return { userId: null, becameOnline: false, becameOffline: false };
+    }
+
+    const wasOnline = this.hasActiveOpenSocket(userId);
+    this.socketActive.set(ws, Boolean(isActive));
+    const isNowOnline = this.hasActiveOpenSocket(userId);
+
+    return {
+      userId,
+      becameOnline: !wasOnline && isNowOnline,
+      becameOffline: wasOnline && !isNowOnline,
+    };
   }
 
   /**
@@ -45,19 +87,20 @@ class ConnectionManager {
       return { userId: null, isLastConnection: false };
     }
 
+    const wasThisSocketActive = this.socketActive.get(ws) !== false;
     const sockets = this.userSockets.get(userId);
-    let isLastConnection = false;
 
     if (sockets) {
       sockets.delete(ws);
       if (sockets.size === 0) {
         this.userSockets.delete(userId);
-        isLastConnection = true;
       }
     }
 
     this.socketToUser.delete(ws);
-    return { userId, isLastConnection };
+    this.socketActive.delete(ws);
+    const hasRemainingActiveSocket = this.hasActiveOpenSocket(userId);
+    return { userId, isLastConnection: wasThisSocketActive && !hasRemainingActiveSocket };
   }
 
   /**
@@ -71,13 +114,12 @@ class ConnectionManager {
   }
 
   /**
-   * Check if a user currently has at least one active connection.
+   * Check if a user currently has at least one active foreground connection.
    * @param {string} userId
    * @returns {boolean}
    */
   isUserOnline(userId) {
-    const sockets = this.userSockets.get(userId.toString());
-    return Boolean(sockets && sockets.size > 0);
+    return this.hasActiveOpenSocket(userId);
   }
 
   /**
@@ -85,7 +127,13 @@ class ConnectionManager {
    * @returns {string[]}
    */
   getOnlineUserIds() {
-    return Array.from(this.userSockets.keys());
+    const onlineIds = [];
+    for (const userId of this.userSockets.keys()) {
+      if (this.hasActiveOpenSocket(userId)) {
+        onlineIds.push(userId);
+      }
+    }
+    return onlineIds;
   }
 
   /**

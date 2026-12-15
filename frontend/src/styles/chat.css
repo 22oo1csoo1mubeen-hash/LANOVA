@@ -1338,6 +1338,41 @@
   opacity: 0.7;
 }
 
+.chat-bubble.is-deleted {
+  opacity: 0.82;
+}
+
+.bubble-sent.is-deleted {
+  background: rgba(194, 241, 53, 0.22);
+  color: rgba(236, 253, 245, 0.78);
+  border: 1px dashed rgba(194, 241, 53, 0.35);
+  box-shadow: none;
+}
+
+.bubble-sent.is-deleted .bubble-meta {
+  color: rgba(236, 253, 245, 0.5);
+}
+
+.bubble-received.is-deleted {
+  background: rgba(255, 255, 255, 0.045);
+  color: rgba(241, 245, 249, 0.65);
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+}
+
+.bubble-deleted-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  font-style: italic;
+  line-height: 1.35;
+}
+
+.bubble-deleted-icon {
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+
 .message-reactions {
   display: flex;
   flex-wrap: wrap;

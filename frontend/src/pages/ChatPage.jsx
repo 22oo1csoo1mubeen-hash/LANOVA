@@ -56,26 +56,31 @@ function formatMessage(msg, currentUserId) {
     timeStr = msg.time;
   }
 
-  const messageType =
-    msg.messageType || (msg.fileUrl ? 'file' : msg.imageUrl ? 'image' : 'text');
+  const isDeleted = Boolean(msg.isDeleted || msg.deletedAt);
+  const messageType = isDeleted
+    ? 'text'
+    : msg.messageType || (msg.fileUrl ? 'file' : msg.imageUrl ? 'image' : 'text');
 
   return {
     id: msg.id || msg._id || `msg_${Date.now()}_${Math.random()}`,
     sender: isMe ? 'me' : 'other',
     senderId: msg.senderId?.toString(),
     receiverId: msg.receiverId?.toString(),
-    text: msg.content || msg.text || '',
+    text: isDeleted ? '' : msg.content || msg.text || '',
     messageType,
-    imageUrl: msg.imageUrl || null,
-    imageMeta: msg.imageMeta || null,
-    fileUrl: msg.fileUrl || null,
-    fileMeta: msg.fileMeta || null,
-    editedAt: msg.editedAt || null,
+    imageUrl: isDeleted ? null : msg.imageUrl || null,
+    imageMeta: isDeleted ? null : msg.imageMeta || null,
+    fileUrl: isDeleted ? null : msg.fileUrl || null,
+    fileMeta: isDeleted ? null : msg.fileMeta || null,
+    editedAt: isDeleted ? null : msg.editedAt || null,
+    isDeleted,
+    deletedAt: msg.deletedAt || null,
+    deletedBy: msg.deletedBy ? msg.deletedBy.toString() : null,
     deliveredAt: msg.deliveredAt || null,
     readAt: msg.readAt || null,
     deliveryStatus: msg.readAt ? 'read' : msg.deliveredAt ? 'delivered' : isMe ? 'sent' : null,
-    replyTo: msg.replyTo || null,
-    reactions: msg.reactions || [],
+    replyTo: isDeleted ? null : msg.replyTo || null,
+    reactions: isDeleted ? [] : msg.reactions || [],
     time: timeStr || 'Just now',
     createdAt: msg.createdAt || new Date().toISOString(),
     read: true,
@@ -450,14 +455,39 @@ export default function ChatPage() {
           applyConversationWallpaper(peerId, payload.wallpaper, payload.updatedAt);
         }
       } else if (type === 'message:deleted' && payload) {
-        // Individual message deleted in real time
-        const { messageId, peerId } = payload;
-        if (peerId && messageId) {
+        // Individual message replaced with a deleted tombstone in real time
+        const { messageId, peerId, senderId, receiverId, deletedAt, deletedBy, message } = payload;
+        const targetPeerId =
+          senderId && receiverId && user?.id
+            ? senderId === user.id
+              ? receiverId
+              : senderId
+            : peerId;
+
+        if (targetPeerId && messageId) {
           setConversations((prev) => {
-            const currentList = prev[peerId] || [];
+            const currentList = prev[targetPeerId] || [];
             return {
               ...prev,
-              [peerId]: currentList.filter((m) => m.id !== messageId),
+              [targetPeerId]: currentList.map((m) => {
+                if (m.id !== messageId) return m;
+                if (message) return formatMessage(message, user?.id);
+                return {
+                  ...m,
+                  text: '',
+                  messageType: 'text',
+                  imageUrl: null,
+                  imageMeta: null,
+                  fileUrl: null,
+                  fileMeta: null,
+                  editedAt: null,
+                  replyTo: null,
+                  reactions: [],
+                  isDeleted: true,
+                  deletedAt: deletedAt || new Date().toISOString(),
+                  deletedBy: deletedBy || null,
+                };
+              }),
             };
           });
         }
@@ -727,20 +757,59 @@ export default function ChatPage() {
     async (messageId) => {
       if (!selectedUserId || !messageId) return;
 
-      // Optimistically remove from state
+      // If temporary optimistic message, remove from state directly
+      if (messageId.startsWith('temp_')) {
+        setConversations((prev) => {
+          const currentList = prev[selectedUserId] || [];
+          return {
+            ...prev,
+            [selectedUserId]: currentList.filter((m) => m.id !== messageId),
+          };
+        });
+        return;
+      }
+
+      const deletedAt = new Date().toISOString();
+      const deletedBy = user?.id?.toString() || null;
+
+      // Optimistically convert the message bubble to a deleted tombstone
       setConversations((prev) => {
         const currentList = prev[selectedUserId] || [];
         return {
           ...prev,
-          [selectedUserId]: currentList.filter((m) => m.id !== messageId),
+          [selectedUserId]: currentList.map((m) =>
+            m.id === messageId
+              ? {
+                  ...m,
+                  text: '',
+                  messageType: 'text',
+                  imageUrl: null,
+                  imageMeta: null,
+                  fileUrl: null,
+                  fileMeta: null,
+                  editedAt: null,
+                  replyTo: null,
+                  reactions: [],
+                  isDeleted: true,
+                  deletedAt,
+                  deletedBy,
+                }
+              : m
+          ),
         };
       });
 
-      // If temporary optimistic message, no backend call needed
-      if (messageId.startsWith('temp_')) return;
-
       try {
-        await api.del(`/api/messages/item/${messageId}`);
+        const res = await api.del(`/api/messages/item/${messageId}`);
+        if (res?.deletedMessage) {
+          const formatted = formatMessage(res.deletedMessage, user?.id);
+          setConversations((prev) => ({
+            ...prev,
+            [selectedUserId]: (prev[selectedUserId] || []).map((m) =>
+              m.id === messageId ? formatted : m
+            ),
+          }));
+        }
       } catch (err) {
         console.error('[ChatPage] Failed to delete message:', err.message);
         // Reload history if delete failed

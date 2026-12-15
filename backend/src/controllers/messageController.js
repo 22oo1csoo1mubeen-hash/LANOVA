@@ -184,6 +184,7 @@ export async function searchConversation(req, res, next) {
     const searchFilter = {
       $and: [
         queryFilter,
+        { deletedAt: null },
         { content: { $regex: escapedQuery, $options: 'i' } },
       ],
     };
@@ -558,23 +559,57 @@ export async function deleteMessage(req, res, next) {
     if (message.imageUrl) mediaUrls.push(message.imageUrl);
     if (message.fileUrl) mediaUrls.push(message.fileUrl);
 
-    await Message.deleteOne({ _id: message._id });
+    if (!message.deletedAt) {
+      message.deletedAt = new Date();
+      message.deletedBy = currentUserId;
+      message.content = '';
+      message.messageType = 'text';
+      message.imageUrl = null;
+      message.imageMeta = { fileName: null, fileSize: null, mimeType: null };
+      message.fileUrl = null;
+      message.fileMeta = {
+        fileName: null,
+        fileSize: null,
+        mimeType: null,
+        extension: null,
+      };
+      message.editedAt = null;
+      message.replyTo = { messageId: null, content: null, senderId: null };
+      message.reactions = [];
+      await message.save();
+    }
+
     await deleteUnreferencedMediaUrls(mediaUrls);
 
-    // Notify peer in real time if online
+    const deletedMessage = message.toJSON();
+    const deleteEventPayload = {
+      messageId,
+      peerId: currentUserId,
+      senderId,
+      receiverId,
+      deletedAt: deletedMessage.deletedAt,
+      deletedBy: currentUserId,
+      message: deletedMessage,
+    };
+
+    // Notify peer and any other active tabs of the deleter in real time
     const peerId = senderId === currentUserId ? receiverId : senderId;
     connectionManager.sendToUser(peerId, {
       type: 'message:deleted',
-      payload: {
-        messageId,
-        peerId: currentUserId,
-      },
+      payload: deleteEventPayload,
     });
+    if (peerId !== currentUserId) {
+      connectionManager.sendToUser(currentUserId, {
+        type: 'message:deleted',
+        payload: deleteEventPayload,
+      });
+    }
 
     return res.status(200).json({
       success: true,
       message: 'Message deleted successfully',
       messageId,
+      deletedMessage,
     });
   } catch (error) {
     next(error);
@@ -605,8 +640,14 @@ export async function editMessage(req, res, next) {
     if (result.error) {
       return res.status(result.status).json({ message: result.error });
     }
+    if (result.message.deletedAt) {
+      return res.status(400).json({ message: 'Cannot react to a deleted message' });
+    }
     if (result.senderId !== result.userId) {
       return res.status(403).json({ message: 'Only the sender can edit this message' });
+    }
+    if (result.message.deletedAt) {
+      return res.status(400).json({ message: 'Cannot edit a deleted message' });
     }
 
     const content = typeof req.body.content === 'string' ? req.body.content.trim() : '';
@@ -648,6 +689,9 @@ export async function toggleMessageReaction(req, res, next) {
     const result = await findMessageForParticipant(req.params.messageId, req.user.id);
     if (result.error) {
       return res.status(result.status).json({ message: result.error });
+    }
+    if (result.message.deletedAt) {
+      return res.status(400).json({ message: 'Cannot react to a deleted message' });
     }
 
     const { emoji } = req.body || {};

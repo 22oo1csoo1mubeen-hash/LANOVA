@@ -32,6 +32,7 @@ import {
   Copy,
   Check,
   Plus,
+  Ban,
 } from 'lucide-react';
 import Avatar from './Avatar';
 import EmojiPicker from './EmojiPicker';
@@ -316,6 +317,26 @@ export default function ChatArea({
   useEffect(() => () => clearTimeout(longPressTimerRef.current), []);
   useEffect(() => () => stopTyping(), [stopTyping]);
 
+  useEffect(() => {
+    if (!editingMessage && !activeMessageActionsId && !reactionPickerMessageId) return;
+    const deletedIds = new Set(
+      messages
+        .filter((message) => message.isDeleted || message.deletedAt)
+        .map((message) => message.id)
+    );
+    if (editingMessage && deletedIds.has(editingMessage.id)) {
+      setEditingMessage(null);
+      setInputText('');
+    }
+    if (activeMessageActionsId && deletedIds.has(activeMessageActionsId)) {
+      setActiveMessageActionsId(null);
+    }
+    if (reactionPickerMessageId && deletedIds.has(reactionPickerMessageId)) {
+      setReactionPickerMessageId(null);
+      setReactionPickerPosition(null);
+    }
+  }, [messages, editingMessage, activeMessageActionsId, reactionPickerMessageId]);
+
   const displayedReactionEmojis = useMemo(
     () =>
       [...new Set([...recentReactionEmojis, ...DEFAULT_REACTION_EMOJIS])].slice(
@@ -597,8 +618,10 @@ export default function ChatArea({
               })
             : '';
           const content =
-            message.content ||
-            (message.fileUrl ? '[File attachment]' : message.imageUrl ? '[Image]' : '');
+            message.isDeleted || message.deletedAt
+              ? '[Message deleted]'
+              : message.content ||
+                (message.fileUrl ? '[File attachment]' : message.imageUrl ? '[Image]' : '');
           return `[${formatChatDateDivider(message.createdAt)} ${time}] ${senderName}: ${content}`;
         })
         .join('\n');
@@ -827,6 +850,8 @@ export default function ChatArea({
   const handleMessagePointerDown = (event, msg) => {
     if (
       msg.id.startsWith('temp_') ||
+      msg.isDeleted ||
+      msg.deletedAt ||
       event.pointerType === 'mouse' ||
       event.target.closest('button, [role="button"], .message-context-menu')
     ) {
@@ -1735,10 +1760,11 @@ export default function ChatArea({
                 <div className="chat-date-group-messages">
                   {group.messages.map((msg) => {
                     const isMe = msg.sender === 'me';
-                    const isMatched = matchedMessageIds.includes(msg.id);
-                    const isActiveMatch = matchedMessageIds[activeMatchIndex] === msg.id;
-                    const hasImage = Boolean(msg.imageUrl);
-                    const hasFile = Boolean(msg.fileUrl) || msg.messageType === 'file';
+                    const isDeleted = Boolean(msg.isDeleted || msg.deletedAt);
+                    const isMatched = !isDeleted && matchedMessageIds.includes(msg.id);
+                    const isActiveMatch = !isDeleted && matchedMessageIds[activeMatchIndex] === msg.id;
+                    const hasImage = !isDeleted && Boolean(msg.imageUrl);
+                    const hasFile = !isDeleted && (Boolean(msg.fileUrl) || msg.messageType === 'file');
                     const resolvedImageUrl = hasImage ? getMediaUrl(msg.imageUrl) : null;
                     const resolvedFileUrl = hasFile ? getMediaUrl(msg.fileUrl) : null;
                     const fileInfo = hasFile
@@ -1769,7 +1795,7 @@ export default function ChatArea({
                         }`}
                       >
                     {/* Hover delete action button */}
-                    {onDeleteMessage && (
+                    {onDeleteMessage && !isDeleted && (
                       <div className="bubble-actions-wrap">
                         <button
                           type="button"
@@ -1785,10 +1811,12 @@ export default function ChatArea({
 
                     <div
                       className={`chat-bubble ${isMe ? 'bubble-sent' : 'bubble-received'}${
+                        isDeleted ? ' is-deleted' : ''
+                      }${
                         isActiveMatch ? ' active-match' : isMatched ? ' search-match' : ''
                       }${hasImage ? ' has-image' : ''}${hasFile ? ' has-file' : ''}`}
                       onContextMenu={(event) => {
-                        if (msg.id.startsWith('temp_')) return;
+                        if (msg.id.startsWith('temp_') || isDeleted) return;
                         event.preventDefault();
                         const rect = event.currentTarget.getBoundingClientRect();
                         messageActionAnchorRef.current = {
@@ -1812,7 +1840,7 @@ export default function ChatArea({
                       <span className="message-swipe-reply-indicator" aria-hidden="true">
                         <Reply size={16} />
                       </span>
-                      {msg.replyTo?.messageId && (
+                      {!isDeleted && msg.replyTo?.messageId && (
                         <button
                           type="button"
                           className="message-reply-quote"
@@ -1949,21 +1977,34 @@ export default function ChatArea({
                         </div>
                       )}
 
-                      {/* Optional message / caption text */}
-                      {Boolean(msg.text) && (
-                        <span
-                          className={`bubble-text${
-                            hasImage || hasFile ? ' bubble-caption' : ''
-                          }`}
-                        >
-                          {renderLinkedText(msg.text)}
+                      {/* Deleted message tombstone or normal message content */}
+                      {isDeleted ? (
+                        <span className="bubble-deleted-text">
+                          <Ban size={13} className="bubble-deleted-icon" aria-hidden="true" />
+                          <span>
+                            {msg.deletedBy && currentUserId && msg.deletedBy === currentUserId.toString()
+                              ? 'You deleted this message'
+                              : 'This message was deleted'}
+                          </span>
                         </span>
+                      ) : (
+                        Boolean(msg.text) && (
+                          <span
+                            className={`bubble-text${
+                              hasImage || hasFile ? ' bubble-caption' : ''
+                            }`}
+                          >
+                            {renderLinkedText(msg.text)}
+                          </span>
+                        )
                       )}
 
                       <div className="bubble-meta">
-                        {msg.editedAt && <span className="bubble-edited-label">edited</span>}
+                        {!isDeleted && msg.editedAt && (
+                          <span className="bubble-edited-label">edited</span>
+                        )}
                         <span className="bubble-time">{msg.time}</span>
-                        {isMe && (
+                        {isMe && !isDeleted && (
                           msg.deliveryStatus === 'sent' ? (
                             <Check
                               size={14}
@@ -1996,7 +2037,7 @@ export default function ChatArea({
                         )}
                       </div>
 
-                      {groupedReactions.length > 0 && (
+                      {!isDeleted && groupedReactions.length > 0 && (
                         <div className="message-reactions" aria-label="Message reactions">
                           {groupedReactions.map((reaction) => (
                             <button

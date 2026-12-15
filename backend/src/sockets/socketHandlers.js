@@ -59,6 +59,10 @@ export async function handleSocketMessage(ws, user, rawData) {
         });
         break;
 
+      case 'presence:status':
+        await handlePresenceStatus(ws, user, payload);
+        break;
+
       default:
         connectionManager.send(ws, {
           type: 'error',
@@ -72,6 +76,39 @@ export async function handleSocketMessage(ws, user, rawData) {
       type: 'error',
       payload: { message: `Failed to process ${type}` },
     });
+  }
+}
+
+async function handlePresenceStatus(ws, user, payload) {
+  const isActive = Boolean(payload?.active);
+  const { userId, becameOnline, becameOffline } = connectionManager.setSocketActive(ws, isActive);
+  if (!userId) return;
+
+  if (becameOnline) {
+    connectionManager.broadcast(
+      {
+        type: 'user:status',
+        payload: { userId, status: 'online' },
+      },
+      userId
+    );
+  } else if (becameOffline) {
+    const lastSeen = new Date();
+    try {
+      await User.updateOne({ _id: userId }, { $set: { lastSeen } });
+    } catch (error) {
+      console.error(
+        `[LANOVA WebSocket] Failed to save last active time for ${user.username}:`,
+        error.message
+      );
+    }
+
+    if (!connectionManager.isUserOnline(userId)) {
+      connectionManager.broadcast({
+        type: 'user:status',
+        payload: { userId, status: 'offline', lastSeen: lastSeen.toISOString() },
+      });
+    }
   }
 }
 

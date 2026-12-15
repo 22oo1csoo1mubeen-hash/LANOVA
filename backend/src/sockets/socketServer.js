@@ -37,13 +37,15 @@ export function initSocketServer(server) {
 
     let authenticatedUser = null;
 
-    // 1. Check for token in upgrade request (URL query or headers)
+    // 1. Check for token and optional initial visibility state in upgrade request
     const token = extractTokenFromRequest(req);
+    const reqUrl = new URL(req.url || '/ws', 'http://localhost');
+    const isInitiallyActive = reqUrl.searchParams.get('active') !== '0';
 
     if (token) {
       try {
         authenticatedUser = await verifySocketToken(token);
-        setupAuthenticatedSocket(ws, authenticatedUser);
+        setupAuthenticatedSocket(ws, authenticatedUser, isInitiallyActive);
       } catch (authError) {
         console.warn('[LANOVA WebSocket] Connection rejected: Invalid token:', authError.message);
         ws.close(4001, 'Authentication failed');
@@ -66,7 +68,11 @@ export function initSocketServer(server) {
             ws.removeListener('message', firstMessageHandler);
 
             authenticatedUser = await verifySocketToken(parsed.payload.token);
-            setupAuthenticatedSocket(ws, authenticatedUser);
+            const authActive =
+              typeof parsed.payload.active === 'boolean'
+                ? parsed.payload.active
+                : isInitiallyActive;
+            setupAuthenticatedSocket(ws, authenticatedUser, authActive);
           } else {
             clearTimeout(authTimeout);
             ws.close(4001, 'First message must be an auth event');
@@ -89,11 +95,11 @@ export function initSocketServer(server) {
  * @param {WebSocket} ws
  * @param {object} user - Authenticated User document
  */
-function setupAuthenticatedSocket(ws, user) {
+function setupAuthenticatedSocket(ws, user, isActive = true) {
   const userId = user._id.toString();
 
   // Register in active connection manager
-  const isFirstConnection = connectionManager.addConnection(userId, ws);
+  const isFirstConnection = connectionManager.addConnection(userId, ws, isActive);
 
   console.log(`[LANOVA WebSocket] User connected: ${user.username} (${userId})`);
 

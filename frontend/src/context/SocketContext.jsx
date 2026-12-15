@@ -4,12 +4,21 @@ import { getApiBaseUrl } from '../utils/api';
 
 const SocketContext = createContext(null);
 
-export function getWebSocketUrl(token) {
+export function getWebSocketUrl(token, isActive = true) {
   const httpUrl = getApiBaseUrl();
   const wsProtocol = httpUrl.startsWith('https') ? 'wss:' : 'ws:';
   const host = httpUrl.replace(/^https?:\/\//, '');
   const baseWs = `${wsProtocol}//${host}/ws`;
-  return token ? `${baseWs}?token=${encodeURIComponent(token)}` : baseWs;
+  const params = new URLSearchParams();
+  if (token) params.set('token', token);
+  if (!isActive) params.set('active', '0');
+  const query = params.toString();
+  return query ? `${baseWs}?${query}` : baseWs;
+}
+
+function isAppOnScreen() {
+  if (typeof document === 'undefined') return true;
+  return document.visibilityState === 'visible' && !document.hidden;
 }
 
 export function SocketProvider({ children }) {
@@ -19,6 +28,7 @@ export function SocketProvider({ children }) {
   const [onlineUserIds, setOnlineUserIds] = useState(new Set());
 
   const socketRef = useRef(null);
+  const connectRef = useRef(null);
   const listenersRef = useRef(new Set());
   const reconnectTimeoutRef = useRef(null);
   const isExplicitCloseRef = useRef(false);
@@ -31,20 +41,73 @@ export function SocketProvider({ children }) {
     };
   }, []);
 
-  const connect = useCallback(() => {
-    if (!token || !user) return;
+  const disconnectSocket = useCallback((reason = 'Tab hidden') => {
+    isExplicitCloseRef.current = true;
+    if (reconnectTimeoutRef.current) {
+      clearTimeout(reconnectTimeoutRef.current);
+      reconnectTimeoutRef.current = null;
+    }
 
-    if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
+    const ws = socketRef.current;
+    socketRef.current = null;
+    if (ws) {
+      try {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'presence:status', payload: { active: false } }));
+        }
+        if (
+          ws.readyState === WebSocket.OPEN ||
+          ws.readyState === WebSocket.CONNECTING
+        ) {
+          ws.close(1000, reason);
+        }
+      } catch {}
+    }
+
+    setIsConnected(false);
+    setOnlineUserIds(new Set());
+  }, []);
+
+  const connect = useCallback(() => {
+    if (!token || !user || !isAppOnScreen()) return;
+
+    if (
+      socketRef.current &&
+      (socketRef.current.readyState === WebSocket.OPEN ||
+        socketRef.current.readyState === WebSocket.CONNECTING)
+    ) {
       return;
     }
 
+    if (reconnectTimeoutRef.current) {
+      clearTimeout(reconnectTimeoutRef.current);
+      reconnectTimeoutRef.current = null;
+    }
+
     try {
-      const wsUrl = getWebSocketUrl(token);
+      const wsUrl = getWebSocketUrl(token, true);
       const ws = new WebSocket(wsUrl);
       socketRef.current = ws;
       isExplicitCloseRef.current = false;
 
       ws.onopen = () => {
+        if (socketRef.current !== ws || !isAppOnScreen()) {
+          isExplicitCloseRef.current = true;
+          try {
+            ws.send(JSON.stringify({ type: 'presence:status', payload: { active: false } }));
+            ws.close(1000, 'Tab hidden');
+          } catch {}
+          if (socketRef.current === ws) {
+            socketRef.current = null;
+          }
+          setIsConnected(false);
+          setOnlineUserIds(new Set());
+          return;
+        }
+
+        try {
+          ws.send(JSON.stringify({ type: 'presence:status', payload: { active: true } }));
+        } catch {}
         setIsConnected(true);
         setConnectionVersion((version) => version + 1);
         console.log('[LANOVA WebSocket] Connected to real-time messaging server');
@@ -79,13 +142,21 @@ export function SocketProvider({ children }) {
       };
 
       ws.onclose = (event) => {
+        if (socketRef.current === ws) {
+          socketRef.current = null;
+        }
         setIsConnected(false);
         console.log(`[LANOVA WebSocket] Connection closed (code: ${event.code})`);
 
-        // Reconnect after 3 seconds if not intentionally closed and token still valid
-        if (!isExplicitCloseRef.current && event.code !== 4001 && token) {
+        // Reconnect after 3 seconds only if still visible on-screen and not intentionally closed
+        if (
+          !isExplicitCloseRef.current &&
+          event.code !== 4001 &&
+          token &&
+          isAppOnScreen()
+        ) {
           reconnectTimeoutRef.current = setTimeout(() => {
-            connect();
+            connectRef.current?.();
           }, 3000);
         }
       };
@@ -99,80 +170,69 @@ export function SocketProvider({ children }) {
   }, [token, user]);
 
   useEffect(() => {
+    connectRef.current = connect;
+  }, [connect]);
+
+  useEffect(() => {
     if (token && user) {
-      connect();
-    } else {
-      isExplicitCloseRef.current = true;
-      if (socketRef.current) {
-        socketRef.current.close(1000, 'User logged out');
-        socketRef.current = null;
+      if (isAppOnScreen()) {
+        connect();
+      } else {
+        disconnectSocket('Mounted while hidden');
       }
-      setIsConnected(false);
-      setOnlineUserIds(new Set());
+    } else {
+      disconnectSocket('User logged out');
     }
 
-    // Immediately close socket when tab/window is closing or navigating away
-    const handlePageHide = () => {
-      isExplicitCloseRef.current = true;
-      if (socketRef.current) {
+    const handleHidden = () => {
+      disconnectSocket('App hidden or closed');
+    };
+
+    const handleVisible = () => {
+      if (!token || !user || !isAppOnScreen()) return;
+      isExplicitCloseRef.current = false;
+      if (
+        !socketRef.current ||
+        (socketRef.current.readyState !== WebSocket.OPEN &&
+          socketRef.current.readyState !== WebSocket.CONNECTING)
+      ) {
+        connect();
+      } else if (socketRef.current.readyState === WebSocket.OPEN) {
         try {
-          socketRef.current.close(1000, 'Browser tab closed');
-          socketRef.current = null;
+          socketRef.current.send(
+            JSON.stringify({ type: 'presence:status', payload: { active: true } })
+          );
         } catch {}
       }
     };
 
-    // Manage online/offline state when user minimizes browser, switches tabs, or locks mobile phone
-    let hideTimer = null;
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        // Tab hidden or phone locked / switched apps -> close connection after 1 second
-        hideTimer = setTimeout(() => {
-          if (socketRef.current) {
-            isExplicitCloseRef.current = true;
-            try {
-              socketRef.current.close(1000, 'Tab hidden');
-              socketRef.current = null;
-            } catch {}
-            setIsConnected(false);
-          }
-        }, 1000);
-      } else if (document.visibilityState === 'visible') {
-        // Tab returned to active foreground -> cancel hide timer and reconnect immediately
-        if (hideTimer) {
-          clearTimeout(hideTimer);
-          hideTimer = null;
-        }
-        if (token && user) {
-          isExplicitCloseRef.current = false;
-          if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
-            connect();
-          }
-        }
+      if (isAppOnScreen()) {
+        handleVisible();
+      } else {
+        handleHidden();
       }
     };
 
-    window.addEventListener('pagehide', handlePageHide);
-    window.addEventListener('beforeunload', handlePageHide);
+    window.addEventListener('pagehide', handleHidden);
+    window.addEventListener('beforeunload', handleHidden);
+    window.addEventListener('pageshow', handleVisible);
+    window.addEventListener('online', handleVisible);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('freeze', handleHidden);
+    document.addEventListener('resume', handleVisible);
 
     return () => {
-      isExplicitCloseRef.current = true;
-      window.removeEventListener('pagehide', handlePageHide);
-      window.removeEventListener('beforeunload', handlePageHide);
+      window.removeEventListener('pagehide', handleHidden);
+      window.removeEventListener('beforeunload', handleHidden);
+      window.removeEventListener('pageshow', handleVisible);
+      window.removeEventListener('online', handleVisible);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      if (hideTimer) {
-        clearTimeout(hideTimer);
-      }
-      if (reconnectTimeoutRef.current) {
-        clearTimeout(reconnectTimeoutRef.current);
-      }
-      if (socketRef.current) {
-        socketRef.current.close(1000, 'Component unmounted');
-        socketRef.current = null;
-      }
+      document.removeEventListener('freeze', handleHidden);
+      document.removeEventListener('resume', handleVisible);
+      disconnectSocket('Component unmounted');
     };
-  }, [token, user, connect]);
+  }, [token, user, connect, disconnectSocket]);
 
   const sendMessage = useCallback((receiverId, content, extra = {}) => {
     if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
