@@ -257,7 +257,9 @@ export async function showEnabledConfirmationNotification() {
         icon: '/icon-192.png',
         badge: '/icon-192.png',
         tag: 'lanova-notifications-enabled',
+        requireInteraction: false,
         silent: false,
+        vibrate: [200, 100, 200],
       });
     }
   } catch {}

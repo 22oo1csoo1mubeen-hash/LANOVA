@@ -54,7 +54,9 @@ self.addEventListener('push', (event) => {
         badge: '/icon-192.png',
         tag: NOTIFICATION_TAG,
         renotify: true,
+        requireInteraction: true,
         silent: false,
+        vibrate: [200, 100, 200],
         data: {
           url: data.url || '/chat',
           unreadCount,
