@@ -254,8 +254,8 @@ export async function showEnabledConfirmationNotification() {
     if (registration?.active) {
       await registration.showNotification('LANOVA', {
         body: 'Message notifications are enabled!',
-        icon: '/icon-192.png',
-        badge: '/icon-192.png',
+        icon: '/logo.png',
+        badge: '/logo.png',
         tag: 'lanova-notifications-enabled',
         requireInteraction: false,
         silent: false,

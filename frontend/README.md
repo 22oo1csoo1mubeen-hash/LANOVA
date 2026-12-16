@@ -44,9 +44,7 @@ It features zero third-party cloud requirements, dynamic host IP detection, auto
 ```
 frontend/
 ├── public/                     # Static & PWA assets
-│   ├── favicon.svg             # Vector brand icon
-│   ├── icon-192.png            # 192x192 PWA & notification icon
-│   ├── icon-512.png            # 512x512 PWA splash/install icon
+│   ├── logo.png                # Brand logo, favicon, PWA & notification icon
 │   ├── manifest.webmanifest    # PWA manifest for Android & iOS Home Screen install
 │   └── sw.js                   # Service Worker for cumulative background Web Push alerts
 ├── src/

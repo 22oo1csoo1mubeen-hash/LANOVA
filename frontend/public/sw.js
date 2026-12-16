@@ -50,8 +50,8 @@ self.addEventListener('push', (event) => {
 
       await self.registration.showNotification(title, {
         body,
-        icon: '/icon-192.png',
-        badge: '/icon-192.png',
+        icon: '/logo.png',
+        badge: '/logo.png',
         tag: NOTIFICATION_TAG,
         renotify: true,
         requireInteraction: true,
