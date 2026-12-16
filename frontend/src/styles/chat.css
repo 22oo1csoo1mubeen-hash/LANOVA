@@ -190,24 +190,117 @@
   border-color: rgba(194, 241, 53, 0.5);
 }
 
+.lanova-header-bell-btn.blocked {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fca5a5;
+  background: rgba(248, 113, 113, 0.12);
+}
+
+.lanova-push-guide-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  background: rgba(3, 8, 5, 0.72);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.lanova-push-guide-modal {
+  width: 100%;
+  max-width: 380px;
+  padding: 18px 20px;
+  border-radius: 18px;
+  background: rgba(13, 21, 14, 0.98);
+  border: 1px solid rgba(194, 241, 53, 0.38);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.85);
+  color: #f1f5f9;
+}
+
+.lanova-push-guide-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #fca5a5;
+  margin-bottom: 10px;
+}
+
+.lanova-push-guide-header h3 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.lanova-push-guide-desc {
+  margin: 0 0 10px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.lanova-push-guide-steps {
+  margin: 0 0 10px;
+  padding-left: 18px;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.lanova-push-guide-note {
+  margin: 0 0 14px;
+  font-size: 0.74rem;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.lanova-push-guide-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.lanova-push-guide-btn {
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+}
+
+.lanova-push-guide-btn.secondary {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+}
+
+.lanova-push-guide-btn.primary {
+  background: #c2f135;
+  color: #0c140d;
+}
+
 .lanova-push-toast {
-  position: absolute;
-  top: calc(100% + 10px);
-  right: 0;
-  z-index: 1100;
+  position: fixed;
+  top: 66px;
+  right: 16px;
+  z-index: 9999;
   display: flex;
   align-items: flex-start;
   gap: 10px;
   width: max-content;
-  max-width: min(300px, calc(100vw - 24px));
-  padding: 10px 12px;
+  max-width: min(340px, calc(100vw - 32px));
+  padding: 12px 14px;
   border-radius: 12px;
   background: rgba(13, 21, 14, 0.98);
-  border: 1px solid rgba(194, 241, 53, 0.4);
+  border: 1px solid rgba(194, 241, 53, 0.55);
   color: #f1f5f9;
-  font-size: 0.78rem;
-  line-height: 1.35;
-  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.8);
+  font-size: 0.8rem;
+  line-height: 1.4;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.85);
 }
 
 .lanova-push-toast-close {

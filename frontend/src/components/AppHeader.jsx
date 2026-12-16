@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { ChevronDown, MessageSquare, Radio, LogOut, Bell, BellOff } from 'lucide-react';
 import Avatar from './Avatar';
@@ -6,10 +7,13 @@ import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import {
   getPushStatus,
-  enablePushNotifications,
+  requestBrowserNotificationPermission,
+  subscribeDeviceToPush,
+  showEnabledConfirmationNotification,
   disablePushNotifications,
   syncExistingPushSubscription,
   clearAppNotifications,
+  warmUpPushAssets,
 } from '../utils/pushNotifications';
 
 /**
@@ -25,14 +29,14 @@ export default function AppHeader() {
   const { isConnected } = useSocket();
 
   const [menuOpen, setMenuOpen] = useState(false);
-  const [pushBusy, setPushBusy] = useState(false);
   const [pushNotice, setPushNotice] = useState('');
-  const [pushState, setPushState] = useState({
-    supported: false,
+  const [showBlockedGuide, setShowBlockedGuide] = useState(false);
+  const [pushState, setPushState] = useState(() => ({
+    supported: typeof window !== 'undefined' && 'Notification' in window,
     iosNeedsInstall: false,
-    permission: 'default',
+    permission: typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'default',
     subscribed: false,
-  });
+  }));
   const dropdownRef = useRef(null);
   const chatRef = useRef(null);
   const networkRef = useRef(null);
@@ -65,21 +69,25 @@ export default function AppHeader() {
   };
 
   const refreshPushState = useCallback(async () => {
-    const status = await getPushStatus();
+    const status = await getPushStatus(user?.id);
     setPushState(status);
     return status;
+  }, [user?.id]);
+
+  useEffect(() => {
+    warmUpPushAssets();
   }, []);
 
   useEffect(() => {
     if (!user?.id) return undefined;
     let active = true;
     (async () => {
-      const status = await getPushStatus();
+      const status = await getPushStatus(user.id);
       if (!active) return;
       setPushState(status);
       if (status.supported && status.permission === 'granted') {
-        await syncExistingPushSubscription();
-        const updated = await getPushStatus();
+        await syncExistingPushSubscription(user.id);
+        const updated = await getPushStatus(user.id);
         if (active) setPushState(updated);
       }
     })();
@@ -96,34 +104,53 @@ export default function AppHeader() {
 
   useEffect(() => {
     if (!pushNotice) return undefined;
-    const timer = setTimeout(() => setPushNotice(''), 6000);
+    const timer = setTimeout(() => setPushNotice(''), 4500);
     return () => clearTimeout(timer);
   }, [pushNotice]);
 
   const isNotificationsActive = pushState.subscribed && pushState.permission === 'granted';
+  const isNotificationsBlocked = pushState.permission === 'denied' && !pushState.iosNeedsInstall;
 
   const handleToggleNotifications = async (e) => {
     if (e) {
       e.preventDefault();
       e.stopPropagation();
     }
-    if (pushBusy) return;
-    setPushBusy(true);
+    setMenuOpen(false);
     setPushNotice('');
+
+    if (isNotificationsActive) {
+      // Instant 0ms optimistic turn-off
+      setPushState((prev) => ({ ...prev, subscribed: false }));
+      setPushNotice('Message notifications turned off.');
+      disablePushNotifications(user?.id).catch(() => {});
+      return;
+    }
+
     try {
-      if (isNotificationsActive) {
-        await disablePushNotifications();
-        setPushNotice('Message notifications turned off for this device.');
-      } else {
-        await enablePushNotifications();
-        setPushNotice('Message notifications enabled!');
+      // Ask browser permission immediately with zero network delay beforehand
+      const permission = await requestBrowserNotificationPermission();
+
+      if (permission === 'denied') {
+        setPushState((prev) => ({ ...prev, permission: 'denied', subscribed: false }));
+        setShowBlockedGuide(true);
+        return;
       }
-      await refreshPushState();
+
+      if (permission !== 'granted') {
+        setPushNotice('Permission dismissed. Tap the bell again and choose Allow.');
+        return;
+      }
+
+      // Instant 0ms optimistic turn-on as soon as user taps Allow
+      setPushState((prev) => ({ ...prev, permission: 'granted', subscribed: true }));
+      setPushNotice('Message notifications enabled!');
+
+      await subscribeDeviceToPush(user?.id);
+      showEnabledConfirmationNotification();
     } catch (error) {
-      setPushNotice(error.message || 'Could not update notification settings.');
-    } finally {
-      setPushBusy(false);
-      setMenuOpen(false);
+      await refreshPushState();
+      setPushNotice(error.message || 'Could not enable notifications.');
     }
   };
 
@@ -133,7 +160,7 @@ export default function AppHeader() {
       e.stopPropagation();
     }
     setMenuOpen(false);
-    await disablePushNotifications().catch(() => {});
+    await disablePushNotifications(user?.id, { unsubscribeBrowser: true }).catch(() => {});
     logout();
     navigate('/login', { replace: true });
   };
@@ -206,22 +233,35 @@ export default function AppHeader() {
         {(pushState.supported || pushState.iosNeedsInstall) && (
           <button
             type="button"
-            className={`lanova-header-bell-btn${isNotificationsActive ? ' active' : ' attention'}`}
+            className={`lanova-header-bell-btn${
+              isNotificationsActive
+                ? ' active'
+                : isNotificationsBlocked
+                  ? ' blocked'
+                  : ' attention'
+            }`}
             onClick={handleToggleNotifications}
-            disabled={pushBusy}
             title={
               isNotificationsActive
                 ? 'Message notifications on (tap to turn off)'
-                : 'Enable message notifications'
+                : isNotificationsBlocked
+                  ? 'Notifications blocked by browser — tap for quick fix'
+                  : 'Enable message notifications'
             }
             aria-label={
               isNotificationsActive
                 ? 'Message notifications enabled'
-                : 'Enable message notifications'
+                : isNotificationsBlocked
+                  ? 'Notifications blocked by browser'
+                  : 'Enable message notifications'
             }
           >
             {isNotificationsActive ? <Bell size={16} /> : <BellOff size={16} />}
-            {!isNotificationsActive && <span className="lanova-bell-label">Alerts</span>}
+            {!isNotificationsActive && (
+              <span className="lanova-bell-label">
+                {isNotificationsBlocked ? 'Blocked' : 'Alerts'}
+              </span>
+            )}
           </button>
         )}
 
@@ -261,13 +301,7 @@ export default function AppHeader() {
                 type="button"
                 className="lanova-dropdown-item notifications"
                 role="menuitem"
-                disabled={pushBusy}
                 onPointerDown={(e) => e.stopPropagation()}
-                onTouchEnd={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  handleToggleNotifications(e);
-                }}
                 onClick={handleToggleNotifications}
               >
                 {isNotificationsActive ? (
@@ -275,7 +309,13 @@ export default function AppHeader() {
                 ) : (
                   <BellOff size={16} strokeWidth={2} />
                 )}
-                <span>{isNotificationsActive ? 'Alerts: On' : 'Enable Alerts'}</span>
+                <span>
+                  {isNotificationsActive
+                    ? 'Alerts: On'
+                    : isNotificationsBlocked
+                      ? 'Alerts: Blocked'
+                      : 'Enable Alerts'}
+                </span>
               </button>
             )}
             <button
@@ -296,19 +336,88 @@ export default function AppHeader() {
           </div>
         )}
 
-        {pushNotice && (
-          <div className="lanova-push-toast anim-scale-in" role="status">
-            <span>{pushNotice}</span>
-            <button
-              type="button"
-              className="lanova-push-toast-close"
-              onClick={() => setPushNotice('')}
-              aria-label="Dismiss notification message"
+        {pushNotice &&
+          createPortal(
+            <div className="lanova-push-toast anim-scale-in" role="status">
+              <span>{pushNotice}</span>
+              <button
+                type="button"
+                className="lanova-push-toast-close"
+                onClick={() => setPushNotice('')}
+                aria-label="Dismiss notification message"
+              >
+                ×
+              </button>
+            </div>,
+            document.body
+          )}
+
+        {showBlockedGuide &&
+          createPortal(
+            <div
+              className="lanova-push-guide-backdrop"
+              onClick={() => setShowBlockedGuide(false)}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="lanova-push-guide-title"
             >
-              ×
-            </button>
-          </div>
-        )}
+              <div
+                className="lanova-push-guide-modal anim-scale-in"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="lanova-push-guide-header">
+                  <BellOff size={18} />
+                  <h3 id="lanova-push-guide-title">Notifications are blocked by your browser</h3>
+                </div>
+                <p className="lanova-push-guide-desc">
+                  Browsers never let websites unblock notifications on their own once blocked. To allow LANOVA alerts:
+                </p>
+                <ol className="lanova-push-guide-steps">
+                  <li>
+                    Tap the <strong>settings / lock icon</strong> at the left of your address bar.
+                  </li>
+                  <li>
+                    Open <strong>Permissions</strong> → <strong>Notifications</strong>.
+                  </li>
+                  <li>
+                    Switch it to <strong>Allow</strong> (not Blocked), then tap <strong>Check Again</strong> below.
+                  </li>
+                </ol>
+                <p className="lanova-push-guide-note">
+                  Note: Incognito / Private windows always block push notifications.
+                </p>
+                <div className="lanova-push-guide-actions">
+                  <button
+                    type="button"
+                    className="lanova-push-guide-btn secondary"
+                    onClick={() => setShowBlockedGuide(false)}
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    className="lanova-push-guide-btn primary"
+                    onClick={async () => {
+                      const status = await refreshPushState();
+                      if (status.permission === 'granted') {
+                        setShowBlockedGuide(false);
+                        setPushState((prev) => ({ ...prev, permission: 'granted', subscribed: true }));
+                        setPushNotice('Message notifications enabled!');
+                        subscribeDeviceToPush(user?.id)
+                          .then(() => showEnabledConfirmationNotification())
+                          .catch(() => refreshPushState());
+                      } else {
+                        setPushNotice('Still blocked in browser settings — allow Notifications in the URL bar icon first.');
+                      }
+                    }}
+                  >
+                    Check Again
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body
+          )}
       </div>
     </header>
   );

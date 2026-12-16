@@ -1,6 +1,31 @@
 import api from './api';
 
 const NOTIFICATION_TAG = 'lanova-unread-messages';
+const MUTED_STORAGE_PREFIX = 'lanova_push_muted:';
+let cachedVapidPublicKey = null;
+
+function getMutedStorageKey(userId) {
+  return `${MUTED_STORAGE_PREFIX}${userId || 'default'}`;
+}
+
+export function isPushMutedLocally(userId) {
+  try {
+    return localStorage.getItem(getMutedStorageKey(userId)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setPushMutedLocally(userId, muted) {
+  try {
+    const key = getMutedStorageKey(userId);
+    if (muted) {
+      localStorage.setItem(key, '1');
+    } else {
+      localStorage.removeItem(key);
+    }
+  } catch {}
+}
 
 export function isPushSupported() {
   return (
@@ -43,14 +68,78 @@ function urlBase64ToUint8Array(base64String) {
   return outputArray;
 }
 
-export async function registerServiceWorker() {
-  if (!('serviceWorker' in navigator)) return null;
-  const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-  await navigator.serviceWorker.ready;
-  return registration;
+async function waitForActivatedWorker(registration, timeoutMs = 8000) {
+  if (registration.active) return registration;
+
+  const pendingWorker = registration.installing || registration.waiting;
+  if (!pendingWorker) {
+    return Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise((_, reject) =>
+        setTimeout(
+          () => reject(new Error('Service worker activation timed out. Please reload and try again.')),
+          timeoutMs
+        )
+      ),
+    ]);
+  }
+
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingWorker.removeEventListener('statechange', onStateChange);
+      reject(new Error('Service worker activation timed out. Please reload and try again.'));
+    }, timeoutMs);
+
+    const onStateChange = () => {
+      if (pendingWorker.state === 'activated' || registration.active) {
+        clearTimeout(timer);
+        pendingWorker.removeEventListener('statechange', onStateChange);
+        resolve(registration);
+      } else if (pendingWorker.state === 'redundant') {
+        clearTimeout(timer);
+        pendingWorker.removeEventListener('statechange', onStateChange);
+        reject(new Error('Service worker failed to install.'));
+      }
+    };
+
+    pendingWorker.addEventListener('statechange', onStateChange);
+  });
 }
 
-export async function getPushStatus() {
+export async function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return null;
+  const existing = await navigator.serviceWorker.getRegistration('/');
+  if (existing?.active) return existing;
+  const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+  return waitForActivatedWorker(registration);
+}
+
+export async function warmUpPushAssets() {
+  if (!isPushSupported()) return;
+  try {
+    await registerServiceWorker();
+    if (!cachedVapidPublicKey) {
+      const data = await api.get('/api/push/vapid-public-key');
+      if (data?.publicKey) {
+        cachedVapidPublicKey = data.publicKey;
+      }
+    }
+  } catch {
+    // Non-fatal pre-warm failure
+  }
+}
+
+async function getServerVapidPublicKey() {
+  if (cachedVapidPublicKey) return cachedVapidPublicKey;
+  const data = await api.get('/api/push/vapid-public-key');
+  if (!data?.publicKey) {
+    throw new Error('Server push configuration is unavailable.');
+  }
+  cachedVapidPublicKey = data.publicKey;
+  return cachedVapidPublicKey;
+}
+
+export async function getPushStatus(userId) {
   const iosNeedsInstall = isIosSafariNeedingInstall();
   const supported = isPushSupported();
   if (!supported) {
@@ -63,6 +152,15 @@ export async function getPushStatus() {
   }
 
   const permission = Notification.permission;
+  if (permission !== 'granted' || isPushMutedLocally(userId)) {
+    return {
+      supported: true,
+      iosNeedsInstall,
+      permission,
+      subscribed: false,
+    };
+  }
+
   let subscribed = false;
   try {
     const registration = await navigator.serviceWorker.getRegistration('/');
@@ -82,32 +180,47 @@ export async function getPushStatus() {
   };
 }
 
-export async function subscribeDeviceToPush() {
+export async function subscribeDeviceToPush(userId) {
+  setPushMutedLocally(userId, false);
   const registration = await registerServiceWorker();
   if (!registration) {
-    throw new Error('Service Worker is not supported on this device');
+    throw new Error('Service Worker is not supported on this device.');
   }
 
   let subscription = await registration.pushManager.getSubscription();
   if (!subscription) {
-    const { publicKey } = await api.get('/api/push/vapid-public-key');
-    if (!publicKey) {
-      throw new Error('Server push configuration is unavailable');
+    const publicKey = await getServerVapidPublicKey();
+    const applicationServerKey = urlBase64ToUint8Array(publicKey);
+
+    try {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey,
+      });
+    } catch (err) {
+      if (err?.name === 'InvalidStateError') {
+        const staleSub = await registration.pushManager.getSubscription();
+        if (staleSub) {
+          await staleSub.unsubscribe().catch(() => {});
+        }
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey,
+        });
+      } else {
+        throw err;
+      }
     }
-    subscription = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(publicKey),
-    });
   }
 
   await api.post('/api/push/subscribe', {
     subscription: subscription.toJSON(),
   });
 
-  return subscription;
+  return { registration, subscription };
 }
 
-export async function enablePushNotifications() {
+export async function requestBrowserNotificationPermission() {
   if (isIosSafariNeedingInstall()) {
     throw new Error(
       'On iPhone/iPad, tap Share → "Add to Home Screen", then open LANOVA from your Home Screen to enable notifications.'
@@ -117,48 +230,66 @@ export async function enablePushNotifications() {
     throw new Error('Push notifications are not supported in this browser.');
   }
 
-  const permission =
-    Notification.permission === 'granted'
-      ? 'granted'
-      : await Notification.requestPermission();
-
-  if (permission === 'denied') {
-    throw new Error(
-      'Notifications are blocked in your browser settings. Please allow notifications for LANOVA in site settings.'
-    );
+  if (Notification.permission === 'granted') {
+    return 'granted';
   }
-  if (permission !== 'granted') {
-    throw new Error('Notification permission was not granted.');
+  if (Notification.permission === 'denied') {
+    return 'denied';
   }
 
-  await subscribeDeviceToPush();
-  return getPushStatus();
+  // Handle both Promise-returning and legacy callback-style requestPermission
+  const result = await new Promise((resolve) => {
+    const maybePromise = Notification.requestPermission((perm) => resolve(perm));
+    if (maybePromise && typeof maybePromise.then === 'function') {
+      maybePromise.then(resolve).catch(() => resolve(Notification.permission));
+    }
+  });
+
+  return result;
 }
 
-export async function disablePushNotifications() {
-  if (!isPushSupported()) return getPushStatus();
+export async function showEnabledConfirmationNotification() {
+  try {
+    const registration = await navigator.serviceWorker.getRegistration('/');
+    if (registration?.active) {
+      await registration.showNotification('LANOVA', {
+        body: 'Message notifications are enabled!',
+        icon: '/icon-192.png',
+        badge: '/icon-192.png',
+        tag: 'lanova-notifications-enabled',
+        silent: false,
+      });
+    }
+  } catch {}
+}
+
+export async function disablePushNotifications(userId, { unsubscribeBrowser = false } = {}) {
+  setPushMutedLocally(userId, true);
+  if (!isPushSupported()) return getPushStatus(userId);
 
   try {
     const registration = await navigator.serviceWorker.getRegistration('/');
     const subscription = await registration?.pushManager.getSubscription();
     if (subscription) {
       await api.post('/api/push/unsubscribe', { endpoint: subscription.endpoint }).catch(() => {});
-      await subscription.unsubscribe().catch(() => {});
+      if (unsubscribeBrowser) {
+        await subscription.unsubscribe().catch(() => {});
+      }
     }
   } catch (err) {
     console.warn('[Push] Failed to disable push notifications:', err.message);
   }
 
-  return getPushStatus();
+  return getPushStatus(userId);
 }
 
-export async function syncExistingPushSubscription() {
-  if (!isPushSupported() || Notification.permission !== 'granted') {
+export async function syncExistingPushSubscription(userId) {
+  if (!isPushSupported() || Notification.permission !== 'granted' || isPushMutedLocally(userId)) {
     return false;
   }
 
   try {
-    await subscribeDeviceToPush();
+    await subscribeDeviceToPush(userId);
     return true;
   } catch (err) {
     console.warn('[Push] Subscription sync skipped:', err.message);
