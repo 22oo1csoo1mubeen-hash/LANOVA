@@ -16,9 +16,13 @@ export function getWebSocketUrl(token, isActive = true) {
   return query ? `${baseWs}?${query}` : baseWs;
 }
 
-function isAppOnScreen() {
+function isAppOnScreen({ requireFocus = true } = {}) {
   if (typeof document === 'undefined') return true;
-  return document.visibilityState === 'visible' && !document.hidden;
+  if (document.visibilityState !== 'visible' || document.hidden) {
+    return false;
+  }
+  if (!requireFocus) return true;
+  return typeof document.hasFocus === 'function' ? document.hasFocus() : true;
 }
 
 export function SocketProvider({ children }) {
@@ -174,11 +178,20 @@ export function SocketProvider({ children }) {
   }, [connect]);
 
   useEffect(() => {
+    let mountFocusCheckTimer = null;
+
     if (token && user) {
-      if (isAppOnScreen()) {
+      if (isAppOnScreen({ requireFocus: true })) {
         connect();
       } else {
-        disconnectSocket('Mounted while hidden');
+        disconnectSocket('Mounted while hidden or unfocused');
+        if (isAppOnScreen({ requireFocus: false })) {
+          mountFocusCheckTimer = setTimeout(() => {
+            if (isAppOnScreen({ requireFocus: true })) {
+              connectRef.current?.();
+            }
+          }, 150);
+        }
       }
     } else {
       disconnectSocket('User logged out');
@@ -216,6 +229,8 @@ export function SocketProvider({ children }) {
 
     window.addEventListener('pagehide', handleHidden);
     window.addEventListener('beforeunload', handleHidden);
+    window.addEventListener('blur', handleHidden);
+    window.addEventListener('focus', handleVisible);
     window.addEventListener('pageshow', handleVisible);
     window.addEventListener('online', handleVisible);
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -223,8 +238,13 @@ export function SocketProvider({ children }) {
     document.addEventListener('resume', handleVisible);
 
     return () => {
+      if (mountFocusCheckTimer) {
+        clearTimeout(mountFocusCheckTimer);
+      }
       window.removeEventListener('pagehide', handleHidden);
       window.removeEventListener('beforeunload', handleHidden);
+      window.removeEventListener('blur', handleHidden);
+      window.removeEventListener('focus', handleVisible);
       window.removeEventListener('pageshow', handleVisible);
       window.removeEventListener('online', handleVisible);
       document.removeEventListener('visibilitychange', handleVisibilityChange);

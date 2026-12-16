@@ -149,6 +149,75 @@
   z-index: 110;
   display: flex;
   align-items: center;
+  gap: 8px;
+}
+
+.lanova-header-bell-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--dur-fast) var(--ease-out);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.lanova-header-bell-btn.active {
+  width: 36px;
+  padding: 0;
+  justify-content: center;
+  color: var(--color-accent);
+  border-color: rgba(194, 241, 53, 0.35);
+  background: rgba(194, 241, 53, 0.1);
+}
+
+.lanova-header-bell-btn.attention {
+  border-color: rgba(194, 241, 53, 0.35);
+  color: #e4ff6b;
+  background: rgba(194, 241, 53, 0.08);
+}
+
+.lanova-header-bell-btn:hover {
+  background: rgba(194, 241, 53, 0.16);
+  border-color: rgba(194, 241, 53, 0.5);
+}
+
+.lanova-push-toast {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(13, 21, 14, 0.98);
+  border: 1px solid rgba(194, 241, 53, 0.4);
+  color: #f1f5f9;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.8);
+}
+
+.lanova-push-toast-close {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
 }
 
 /* User pill */
@@ -239,6 +308,16 @@
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   user-select: none;
+}
+
+.lanova-dropdown-item.notifications {
+  color: #e2e8f0;
+}
+
+.lanova-dropdown-item.notifications:hover,
+.lanova-dropdown-item.notifications:active {
+  background: rgba(194, 241, 53, 0.14);
+  color: var(--color-accent);
 }
 
 .lanova-dropdown-item.logout {
@@ -1894,6 +1973,17 @@
 
   .lanova-user-meta {
     display: none;
+  }
+
+  .lanova-bell-label {
+    display: none;
+  }
+
+  .lanova-header-bell-btn {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
   }
 
   .lanova-header-user {

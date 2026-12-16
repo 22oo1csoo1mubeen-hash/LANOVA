@@ -8,6 +8,7 @@ import authRoutes from './routes/authRoutes.js';
 import userRoutes from './routes/userRoutes.js';
 import messageRoutes from './routes/messageRoutes.js';
 import networkRoutes from './routes/networkRoutes.js';
+import pushRoutes from './routes/pushRoutes.js';
 import { getHealth } from './controllers/networkController.js';
 import { notFoundHandler, errorHandler } from './middleware/errorMiddleware.js';
 import { getGridFSBucket } from './utils/gridfs.js';
@@ -140,6 +141,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/messages', messageRoutes);
 app.use('/api/network', networkRoutes);
+app.use('/api/push', pushRoutes);
 
 // 404 & Centralized error handling
 app.use(notFoundHandler);

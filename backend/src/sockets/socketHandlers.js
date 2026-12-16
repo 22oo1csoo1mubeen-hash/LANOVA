@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { Message } from '../models/Message.js';
 import { User } from '../models/User.js';
 import { connectionManager } from './connectionManager.js';
+import { sendNewMessagePushNotification } from '../utils/pushService.js';
 
 /**
  * Socket Handlers — LANOVA Milestone 2
@@ -401,11 +402,15 @@ async function handleSendMessage(ws, sender, payload) {
     connectionManager.send(ws, sentEvent);
     connectionManager.sendToUserExcept(senderId, ws, sentEvent);
 
-    // 8. If recipient is online, deliver the message in real-time over TCP WebSocket
+    // 8. If recipient is actively on-screen, deliver over WebSocket; otherwise trigger a generic push alert
     if (connectionManager.isUserOnline(receiverId)) {
       connectionManager.sendToUser(receiverId, {
         type: 'message:received',
         payload: messagePayload,
+      });
+    } else {
+      sendNewMessagePushNotification(receiverId).catch((err) => {
+        console.warn('[Push] Notification trigger failed:', err.message);
       });
     }
   } catch (error) {

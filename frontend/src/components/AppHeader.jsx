@@ -1,8 +1,16 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
-import { ChevronDown, MessageSquare, Radio, LogOut } from 'lucide-react';
+import { ChevronDown, MessageSquare, Radio, LogOut, Bell, BellOff } from 'lucide-react';
 import Avatar from './Avatar';
 import { useAuth } from '../context/AuthContext';
+import { useSocket } from '../context/SocketContext';
+import {
+  getPushStatus,
+  enablePushNotifications,
+  disablePushNotifications,
+  syncExistingPushSubscription,
+  clearAppNotifications,
+} from '../utils/pushNotifications';
 
 /**
  * AppHeader — top bar for Chat and Network pages.
@@ -14,8 +22,17 @@ export default function AppHeader() {
   const location = useLocation();
   const isNetwork = location.pathname.startsWith('/network');
   const { user, logout } = useAuth();
+  const { isConnected } = useSocket();
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushNotice, setPushNotice] = useState('');
+  const [pushState, setPushState] = useState({
+    supported: false,
+    iosNeedsInstall: false,
+    permission: 'default',
+    subscribed: false,
+  });
   const dropdownRef = useRef(null);
   const chatRef = useRef(null);
   const networkRef = useRef(null);
@@ -44,15 +61,79 @@ export default function AppHeader() {
   const currentUser = {
     username: user?.username || 'User',
     avatar: true,
-    status: 'online',
+    status: isConnected ? 'online' : 'offline',
   };
 
-  const handleLogout = (e) => {
+  const refreshPushState = useCallback(async () => {
+    const status = await getPushStatus();
+    setPushState(status);
+    return status;
+  }, []);
+
+  useEffect(() => {
+    if (!user?.id) return undefined;
+    let active = true;
+    (async () => {
+      const status = await getPushStatus();
+      if (!active) return;
+      setPushState(status);
+      if (status.supported && status.permission === 'granted') {
+        await syncExistingPushSubscription();
+        const updated = await getPushStatus();
+        if (active) setPushState(updated);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (isConnected) {
+      clearAppNotifications();
+    }
+  }, [isConnected]);
+
+  useEffect(() => {
+    if (!pushNotice) return undefined;
+    const timer = setTimeout(() => setPushNotice(''), 6000);
+    return () => clearTimeout(timer);
+  }, [pushNotice]);
+
+  const isNotificationsActive = pushState.subscribed && pushState.permission === 'granted';
+
+  const handleToggleNotifications = async (e) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    if (pushBusy) return;
+    setPushBusy(true);
+    setPushNotice('');
+    try {
+      if (isNotificationsActive) {
+        await disablePushNotifications();
+        setPushNotice('Message notifications turned off for this device.');
+      } else {
+        await enablePushNotifications();
+        setPushNotice('Message notifications enabled!');
+      }
+      await refreshPushState();
+    } catch (error) {
+      setPushNotice(error.message || 'Could not update notification settings.');
+    } finally {
+      setPushBusy(false);
+      setMenuOpen(false);
+    }
+  };
+
+  const handleLogout = async (e) => {
     if (e) {
       e.preventDefault();
       e.stopPropagation();
     }
     setMenuOpen(false);
+    await disablePushNotifications().catch(() => {});
     logout();
     navigate('/login', { replace: true });
   };
@@ -120,8 +201,30 @@ export default function AppHeader() {
         </Link>
       </nav>
 
-      {/* Right controls: User profile with click-to-open Logout menu */}
+      {/* Right controls: Notification toggle & User profile with click-to-open menu */}
       <div className="lanova-header-right" ref={dropdownRef}>
+        {(pushState.supported || pushState.iosNeedsInstall) && (
+          <button
+            type="button"
+            className={`lanova-header-bell-btn${isNotificationsActive ? ' active' : ' attention'}`}
+            onClick={handleToggleNotifications}
+            disabled={pushBusy}
+            title={
+              isNotificationsActive
+                ? 'Message notifications on (tap to turn off)'
+                : 'Enable message notifications'
+            }
+            aria-label={
+              isNotificationsActive
+                ? 'Message notifications enabled'
+                : 'Enable message notifications'
+            }
+          >
+            {isNotificationsActive ? <Bell size={16} /> : <BellOff size={16} />}
+            {!isNotificationsActive && <span className="lanova-bell-label">Alerts</span>}
+          </button>
+        )}
+
         <div
           className={`lanova-header-user${menuOpen ? ' menu-open' : ''}`}
           role="button"
@@ -135,8 +238,8 @@ export default function AppHeader() {
           <div className="lanova-user-meta">
             <span className="lanova-username">{currentUser.username}</span>
             <span className="lanova-user-status">
-              <span className="status-bullet online" />
-              Online
+              <span className={`status-bullet ${isConnected ? 'online' : 'offline'}`} />
+              {isConnected ? 'Online' : 'Connecting'}
             </span>
           </div>
           <ChevronDown
@@ -153,6 +256,28 @@ export default function AppHeader() {
             onPointerDown={(e) => e.stopPropagation()}
             onTouchStart={(e) => e.stopPropagation()}
           >
+            {(pushState.supported || pushState.iosNeedsInstall) && (
+              <button
+                type="button"
+                className="lanova-dropdown-item notifications"
+                role="menuitem"
+                disabled={pushBusy}
+                onPointerDown={(e) => e.stopPropagation()}
+                onTouchEnd={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleToggleNotifications(e);
+                }}
+                onClick={handleToggleNotifications}
+              >
+                {isNotificationsActive ? (
+                  <Bell size={16} strokeWidth={2} />
+                ) : (
+                  <BellOff size={16} strokeWidth={2} />
+                )}
+                <span>{isNotificationsActive ? 'Alerts: On' : 'Enable Alerts'}</span>
+              </button>
+            )}
             <button
               type="button"
               className="lanova-dropdown-item logout"
@@ -167,6 +292,20 @@ export default function AppHeader() {
             >
               <LogOut size={16} strokeWidth={2} />
               <span>Logout</span>
+            </button>
+          </div>
+        )}
+
+        {pushNotice && (
+          <div className="lanova-push-toast anim-scale-in" role="status">
+            <span>{pushNotice}</span>
+            <button
+              type="button"
+              className="lanova-push-toast-close"
+              onClick={() => setPushNotice('')}
+              aria-label="Dismiss notification message"
+            >
+              ×
             </button>
           </div>
         )}
