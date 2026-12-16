@@ -48,7 +48,7 @@ LANOVA is a private, real-time messaging application for desktop and mobile brow
 - Web links in messages are clickable.
 - Search the full conversation history, including older messages not currently loaded, navigate paged results, and jump to a match with surrounding context.
 - Export the complete message history as a text transcript.
-- Delete an individual message or clear the conversation.
+- Delete an individual message (replaces it with a `"You deleted this message"` / `"This message was deleted"` notice and removes any attached media from disk and MongoDB GridFS) or clear the entire conversation.
 
 ### Message interactions
 
@@ -60,9 +60,10 @@ LANOVA is a private, real-time messaging application for desktop and mobile brow
 - Edit your own messages.
 - See message delivery and read receipts.
 
-### Presence and conversation settings
+### Presence, notifications, and conversation settings
 
-- See whether a user is online or offline, and their last-active time when available.
+- Strict on-screen presence: users show as **Online** only while LANOVA is actively open and focused on-screen; switching tabs, opening Recent Apps, minimizing, or switching apps sets them offline immediately with their last-active time.
+- Cumulative, privacy-safe Web Push alerts (opt-in via the header **Alerts** button): notifies users only when LANOVA is not open on-screen, combining multiple unread messages into one notification (e.g., `"You have 3 new messages"`) without exposing message text or sender names. *(On iPhone/iPad, install via **Share → Add to Home Screen** first to enable push notifications.)*
 - Set or remove a shared wallpaper for a conversation. Either participant can change it; updates are synchronized to both participants and persist across devices.
 - Find users with the user-list search; view contact information, copy usernames, and open or delete a chat from the user menu.
 
@@ -90,8 +91,9 @@ Message history is stored in MongoDB. Uploaded media is persisted in MongoDB Gri
 | Frontend | React, Vite, React Router | Landing/auth screens, chat UI, and network information page |
 | Backend | Node.js, Express | Authentication, REST API, uploads, and health/network endpoints |
 | Real-time transport | WebSocket (`ws`) | Messages, typing state, receipts, presence, and shared-wallpaper updates |
-| Database | MongoDB, Mongoose | User accounts, messages, receipts, and conversation settings |
+| Database | MongoDB, Mongoose | User accounts, messages, receipts, conversation settings, and push subscriptions |
 | Media storage | MongoDB GridFS | Persistent images, files, and shared wallpapers |
+| Push notifications | Web Push (VAPID), Service Worker, PWA Manifest | Cumulative generic alerts when LANOVA is not open on-screen |
 
 For hosted use, LANOVA is structured as a monorepo with separate deployment roots: `frontend/` for Vercel and `backend/` for Render. It can also be run locally; a local backend can be reached by other devices on the same network when the host firewall allows it.
 
@@ -169,6 +171,9 @@ Set `MONGO_URI` on the backend to the connection string for the database LANOVA 
 | `JWT_EXPIRES_IN` | Backend | JWT lifetime accepted by the `jsonwebtoken` library, for example `30d`. Defaults to `30d` when unset; the checked-in backend sample explicitly sets `1d`. |
 | `CLIENT_URL` | Backend | Comma-separated allowed frontend origins. Set this to the deployed Vercel origin. |
 | `PORT` | Backend | HTTP port. Defaults to `5000` locally; Render provides its own port. |
+| `VAPID_PUBLIC_KEY` | Backend | *(Optional)* Base64url VAPID public key for Web Push. Auto-generated and stored in MongoDB if omitted. |
+| `VAPID_PRIVATE_KEY` | Backend | *(Optional)* Base64url VAPID private key for Web Push. Auto-generated and stored in MongoDB if omitted. |
+| `VAPID_SUBJECT` | Backend | *(Optional)* Contact URI for VAPID claims (defaults to `mailto:notifications@lanova.app`). |
 | `VITE_API_URL` | Frontend | Public backend origin. Leave unset for local development, where the frontend resolves the API host automatically. |
 
 Example values are provided in `backend/.env.example` and `frontend/.env.example`. Do not put real passwords, database URIs, or JWT secrets in either example file.
@@ -191,10 +196,13 @@ Protected routes require `Authorization: Bearer <token>`. For request and respon
 | `POST` | `/api/messages/upload-file` | Upload a general file |
 | `PUT` | `/api/messages/item/:messageId` | Edit an authored message |
 | `POST` | `/api/messages/item/:messageId/reactions` | Add or toggle a reaction |
-| `DELETE` | `/api/messages/item/:messageId` | Delete one message |
+| `DELETE` | `/api/messages/item/:messageId` | Convert one message into a deleted notice and clean up its media |
 | `DELETE` | `/api/messages/:userId` | Clear the conversation |
 | `PUT` | `/api/messages/:userId/wallpaper` | Set or replace the shared wallpaper |
 | `DELETE` | `/api/messages/:userId/wallpaper` | Remove the shared wallpaper |
+| `GET` | `/api/push/vapid-public-key` | Get the server VAPID public key for Web Push |
+| `POST` | `/api/push/subscribe` | Save a browser/device Web Push subscription |
+| `POST` | `/api/push/unsubscribe` | Remove a browser/device Web Push subscription |
 | `GET` | `/api/network/info` | Read network and server information |
 
 ## Real-time events
@@ -204,8 +212,8 @@ Connect to `/ws` using the authenticated JWT. WebSocket communication handles:
 - Message send acknowledgements and incoming messages
 - Typing start/stop notifications
 - Sent, delivered, and read receipts
-- Online/offline presence updates
-- Message edit, reaction, delete, and conversation-clear updates
+- Online/offline presence updates (including foreground `presence:status`)
+- Message edit, reaction, delete (tombstone), and conversation-clear updates
 - Shared conversation wallpaper changes
 - Current online-user snapshots and error events
 

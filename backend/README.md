@@ -27,37 +27,44 @@ backend/
 │   │   ├── authController.js     # User registration, login, and profile retrieval
 │   │   ├── messageController.js  # Message history fetching, file uploads, conversation & message deletion
 │   │   ├── networkController.js  # Health check & LAN network telemetry
+│   │   ├── pushController.js     # VAPID public key retrieval & push subscription management
 │   │   └── userController.js     # Registered user directory (excluding current user)
 │   ├── middleware/
 │   │   ├── authMiddleware.js     # Express JWT bearer token validation
 │   │   ├── uploadMiddleware.js   # Multer storage configuration for images (10MB) & any file extension (100MB)
 │   │   └── errorMiddleware.js    # 404 handler and centralized error pipeline
 │   ├── models/
-│   │   ├── Message.js            # Mongoose schema for persistent private messages (text, image, file)
+│   │   ├── Message.js            # Mongoose schema for persistent private messages & deleted tombstones
 │   │   ├── Conversation.js       # Shared conversation metadata and wallpaper
+│   │   ├── PushConfig.js         # Singleton VAPID keypair persistence when env vars are unset
+│   │   ├── PushSubscription.js   # Device Web Push subscription endpoints & keys
 │   │   └── User.js               # Mongoose schema for user accounts & bcrypt hashing
 │   ├── routes/
 │   │   ├── authRoutes.js         # Routes for /api/auth (register, login, me)
 │   │   ├── messageRoutes.js      # Routes for /api/messages (history, uploads, deletions)
 │   │   ├── networkRoutes.js      # Routes for /api/network/info
+│   │   ├── pushRoutes.js         # Routes for /api/push (vapid-public-key, subscribe, unsubscribe)
 │   │   └── userRoutes.js         # Routes for /api/users
 │   ├── sockets/
-│   │   ├── connectionManager.js  # In-memory registry of active authenticated sockets
+│   │   ├── connectionManager.js  # In-memory registry of active foreground WebSocket connections
 │   │   ├── socketAuth.js         # Token extraction & verification for WebSocket handshake
-│   │   ├── socketHandlers.js     # Event dispatchers (messaging, receipts, typing, presence)
+│   │   ├── socketHandlers.js     # Event dispatchers (messaging, receipts, typing, presence, push triggers)
 │   │   └── socketServer.js       # WebSocketServer setup, ping/pong heartbeats & lifecycle
 │   ├── utils/
 │   │   ├── generateToken.js      # JWT signing utility
-│   │   └── networkUtils.js       # OS network interfaces inspection & LAN IP resolution
+│   │   ├── gridfs.js             # MongoDB GridFS persistence & cleanup for uploaded media
+│   │   ├── networkUtils.js       # OS network interfaces inspection & LAN IP resolution
+│   │   └── pushService.js        # VAPID management & cumulative generic Web Push delivery
 │   ├── app.js                    # Express app initialization, Helmet, CORS, static uploads & middleware
 │   └── server.js                 # HTTP & WebSocket server entrypoint (binds to 0.0.0.0)
-├── uploads/                      # Dedicated on-disk storage directory for shared photos and documents
+├── uploads/                      # Dedicated on-disk cache directory for shared photos and documents
 ├── tests/
 │   ├── auth.test.js              # Automated tests for authentication & user listing (Milestone 1)
 │   ├── chat.test.js              # Automated tests for WebSocket messaging & persistence (Milestone 2)
 │   ├── network.test.js           # Automated tests for LAN IP detection & telemetry (Milestone 3)
-│   ├── image_upload.test.js      # Automated tests for image uploading, storage & disk cleanup
-│   └── file_and_chat_fixes.test.js # Automated tests for generic file sharing, paginated history & deletions
+│   ├── image.test.js             # Automated tests for image uploading, storage & media cleanup
+│   ├── file_and_chat_fixes.test.js # Automated tests for generic file sharing, paginated history & deletions
+│   └── gridfs_persistence.test.js # Automated tests for GridFS recovery & attachment downloads
 ├── .env.example                  # Environment variables template
 ├── package.json                  # Dependencies and npm scripts
 └── README.md                     # This backend documentation file
@@ -76,19 +83,19 @@ backend/
 ### 2. Real-Time WebSocket Communication (`/ws`)
 - **Native `ws` Engine**: Attached directly to the Express HTTP server at path `/ws`.
 - **Authenticated Handshake**: Authenticates client connections via query parameter `?token=<JWT>` or initial authentication event.
-- **Active Connection Manager**: Tracks active TCP sockets mapped by user ID. Supports multiple connections per user if opened in multiple tabs.
-- **Multi-Type Message Delivery**: Routes text, image, and generic file messages in real-time. Automatically acknowledges message receipt and database persistence to the sender.
+- **Active Connection Manager**: Tracks active foreground TCP sockets mapped by user ID (`socketActive` + `presence:status`). Users only count as online when at least one foreground socket is active and open.
+- **Multi-Type Message Delivery**: Routes text, image, and generic file messages in real-time. Automatically acknowledges message receipt and database persistence to the sender, and triggers a cumulative generic Web Push alert when the recipient is not actively on-screen.
 - **Message Interactions**: Supports sender-only edits, participant emoji reactions, and reply snapshots; edits and reactions synchronize over WebSocket.
 - **Typing & Read Receipts**: Relays ephemeral typing events and persists sent, delivered, and read timestamps for WhatsApp-style message status.
 - **Shared Conversation Wallpaper**: Stores the wallpaper setting per participant pair in MongoDB and its image in GridFS. Updates are synchronized to both participants and survive device changes and backend restarts.
-- **Real-Time Peer Sync for Deletions**: Broadcasts `conversation:cleared` and `message:deleted` events so peer chat windows update instantaneously without refreshing.
-- **Presence Broadcasts**: Automatically broadcasts `user:status` events (`online` / `offline`) to all active peers on connection and disconnection.
-- **Offline Message Persistence**: Messages sent to an offline user are safely stored in MongoDB; recipient receives them upon opening the conversation.
+- **Real-Time Peer Sync for Deletions**: Broadcasts `conversation:cleared` (full wipe) and `message:deleted` (tombstone update) events so peer chat windows update instantaneously without refreshing.
+- **Presence Broadcasts**: Automatically broadcasts `user:status` events (`online` / `offline` with `lastSeen`) on foreground connection, visibility/focus change (`presence:status`), and disconnection.
+- **Offline Message Persistence & Push Alerts**: Messages sent to an offline/backgrounded user are stored in MongoDB and trigger a privacy-safe Web Push notification (`LANOVA` — `"You have N new messages"`, no content or sender name) to subscribed devices.
 
 ### 3. Image & Universal File Sharing (LAN-Optimized)
 - **WhatsApp-Style File Sharing**: Supports sharing files of **any file extension** (`.pdf`, `.docx`, `.xlsx`, `.zip`, `.mp3`, `.mp4`, `.apk`, code, etc.) up to **100MB** directly over the local network.
 - **Image Sharing**: High-resolution image uploads (`png`, `jpg`, `gif`, `webp`, `svg`, `bmp`) up to 10MB with optional captions.
-- **Automatic Disk Cleanup**: When a message or an entire conversation is deleted, associated media files stored on disk in `uploads/` are automatically deleted to prevent orphaned files.
+- **Automatic Disk & GridFS Cleanup**: When a message, wallpaper, or entire conversation is deleted, associated media files on disk in `uploads/` and in MongoDB GridFS (`uploads.files` / `uploads.chunks`) are awaited and deleted cleanly to avoid orphaned files.
 
 ### 4. Reliable, Paginated Message History
 - **No Conversation Message Cap**: The API returns recent messages in cursor-based pages and loads older messages on demand. Pagination limits each response, not the total history; MongoDB capacity and retention determine practical storage limits.
@@ -268,7 +275,7 @@ Uploads a document or file of **any file extension** (`.pdf`, `.docx`, `.xlsx`, 
   ```
 
 #### `DELETE /api/messages/:userId`
-Clears entire conversation history between the caller and the specified user, cleans up all attached media files from disk, and broadcasts a real-time `conversation:cleared` WebSocket event to both peers.
+Clears entire conversation history between the caller and the specified user, cleans up all attached media files from disk and GridFS, and broadcasts a real-time `conversation:cleared` WebSocket event to both peers.
 - **Response `200 OK`**:
   ```json
   {
@@ -278,14 +285,35 @@ Clears entire conversation history between the caller and the specified user, cl
   ```
 
 #### `DELETE /api/messages/item/:messageId`
-Deletes an individual message sent by or involving the caller, cleans up its uploaded file/image from disk, and broadcasts a real-time `message:deleted` WebSocket event to peers.
+Converts an individual message into a deleted tombstone (`isDeleted: true`, `deletedAt`, `deletedBy`, clearing text/media/reactions), deletes its uploaded file/image from disk and MongoDB GridFS, and broadcasts a real-time `message:deleted` WebSocket event to peers.
 - **Response `200 OK`**:
   ```json
   {
+    "success": true,
     "message": "Message deleted successfully",
-    "messageId": "6701...ef"
+    "messageId": "6701...ef",
+    "deletedMessage": {
+      "id": "6701...ef",
+      "isDeleted": true,
+      "deletedAt": "2026-12-15T10:00:00.000Z",
+      "deletedBy": "6701...9a"
+    }
   }
   ```
+
+#### `GET /api/push/vapid-public-key`
+Returns the server's VAPID public key (auto-generating and persisting one in MongoDB `pushconfigs` if `VAPID_*` env vars are unset).
+- **Response `200 OK`**: `{ "publicKey": "..." }`
+
+#### `POST /api/push/subscribe`
+Saves or updates a device's Web Push subscription for the authenticated user.
+- **Request**: `{ "subscription": { "endpoint": "https://...", "keys": { "p256dh": "...", "auth": "..." } } }`
+- **Response `200 OK`**: `{ "success": true }`
+
+#### `POST /api/push/unsubscribe`
+Removes a device's Web Push subscription for the authenticated user.
+- **Request**: `{ "endpoint": "https://..." }`
+- **Response `200 OK`**: `{ "success": true }`
 
 #### `GET /api/network/info`
 Retrieves server host telemetry and caller's IP.
@@ -381,6 +409,17 @@ Mark incoming messages read when the conversation is visible to the recipient.
 ```
 `lastReadMessageId` identifies the newest incoming message visible to the reader; all earlier incoming messages in that conversation are marked read as well.
 
+#### 6. `presence:status`
+Update whether the client window/tab is actively visible and focused on-screen.
+```json
+{
+  "type": "presence:status",
+  "payload": {
+    "active": false
+  }
+}
+```
+
 ---
 
 ### Server ➔ Client
@@ -440,13 +479,22 @@ Mark incoming messages read when the conversation is visible to the recipient.
 }
 ```
 
-#### 4. `message:deleted` (Peer Message Delete Event)
+#### 4. `message:deleted` (Peer Message Delete Tombstone Event)
 ```json
 {
   "type": "message:deleted",
   "payload": {
     "messageId": "6701...ef",
-    "peerId": "6701...9a"
+    "peerId": "6701...9a",
+    "senderId": "6701...9a",
+    "receiverId": "6701...bc",
+    "deletedAt": "2026-12-15T10:00:00.000Z",
+    "deletedBy": "6701...9a",
+    "message": {
+      "id": "6701...ef",
+      "isDeleted": true,
+      "content": ""
+    }
   }
 }
 ```
@@ -516,6 +564,11 @@ JWT_EXPIRES_IN=1d
 
 # Allowed Cross-Origin Origins (Comma-separated)
 CLIENT_URL=http://localhost:5173,http://localhost:5174
+
+# Optional Web Push VAPID configuration (auto-generated in MongoDB if omitted)
+# VAPID_PUBLIC_KEY=
+# VAPID_PRIVATE_KEY=
+# VAPID_SUBJECT=mailto:notifications@lanova.app
 ```
 
 ---

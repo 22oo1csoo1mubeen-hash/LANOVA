@@ -27,9 +27,10 @@ It features zero third-party cloud requirements, dynamic host IP detection, auto
 - **💬 Interactive Messages**: Clickable web/video links, emoji reactions, sender-only message editing, and replies by long-press/context menu or swipe.
 - **⌨️ Live Typing & Read Receipts**: Show a themed typing indicator and sent, delivered, and read checkmarks; unread messages are marked read only while their chat is visible.
 - **🖼️ Shared Chat Wallpaper**: Set one wallpaper for the conversation. Both participants see it immediately, and it persists across browsers and devices.
-- **🗑️ Real-Time Chat & Message Deletion**: "Delete Chat" clears the entire conversation history with real-time peer sync and disk media cleanup; single message deletion on hover with confirmation modals.
+- **🗑️ Real-Time Chat & Message Deletion**: "Delete Chat" clears the entire conversation history with real-time peer sync and disk/GridFS media cleanup; deleting an individual message preserves a `"You deleted this message"` / `"This message was deleted"` notice while removing attached media from disk and MongoDB GridFS.
 - **💾 Uncapped Message History**: Loads recent messages first and fetches older pages while scrolling. Pagination is per request; there is no fixed conversation message-count cutoff.
-- **🟢 Live User Presence**: Real-time indicators showing online and offline states for all registered network peers.
+- **🟢 Strict On-Screen Presence**: Real-time indicators show users online only while LANOVA is actively open and focused on-screen; switching tabs, entering Recent Apps, minimizing, or switching apps marks the user offline immediately.
+- **🔔 Cumulative Privacy-Safe Push Alerts (PWA)**: Opt-in Web Push alerts via the header **Alerts** button notify users when LANOVA is not on-screen, combining multiple unread messages into a single `"You have N new messages"` notification without exposing message text or sender names, and clearing automatically once opened.
 - **🔍 Dynamic LAN API Resolution**: Automatically resolves the backend server address (`http://<LAN_IP>:5000`) based on the client browser's current hostname—no manual IP reconfiguration needed when accessing from other phones or laptops on Wi-Fi!
 - **🌐 Network Monitor Dashboard**: Interactive telemetry page displaying host LAN IPv4 address, listening port, subnet mask, active peer counts, connection status badges, and 1-click shareable links.
 - **😀 Emoji Picker & Rich Interactions**: Built-in categorized emoji picker, user profile inspect modals, and confirmation dialogs.
@@ -42,8 +43,12 @@ It features zero third-party cloud requirements, dynamic host IP detection, auto
 
 ```
 frontend/
-├── public/                     # Static assets
-│   └── favicon.svg             # Vector brand icon
+├── public/                     # Static & PWA assets
+│   ├── favicon.svg             # Vector brand icon
+│   ├── icon-192.png            # 192x192 PWA & notification icon
+│   ├── icon-512.png            # 512x512 PWA splash/install icon
+│   ├── manifest.webmanifest    # PWA manifest for Android & iOS Home Screen install
+│   └── sw.js                   # Service Worker for cumulative background Web Push alerts
 ├── src/
 │   ├── assets/                 # Brand graphics and media
 │   ├── components/             # Reusable modular UI components
@@ -80,10 +85,12 @@ frontend/
 │   │   └── tokens.css          # CSS custom properties (colors, radii, shadows)
 │   ├── utils/                  # Utility functions
 │   │   ├── api.js              # Centralized HTTP client with dynamic host resolution
-│   │   └── clipboard.js        # Clipboard helper with fallback support
+│   │   ├── clipboard.js        # Clipboard helper with fallback support
+│   │   └── pushNotifications.js # Service Worker registration & Web Push subscription helpers
 │   ├── App.jsx                 # Client-side router configuration
 │   └── main.jsx                # React application entry point
-├── index.html                  # HTML entry point with Google Fonts
+├── index.html                  # HTML entry point with PWA meta tags & Google Fonts
+├── vercel.json                 # Vercel SPA rewrites & no-cache headers for sw.js
 ├── vite.config.js              # Vite configuration (0.0.0.0 binding)
 ├── package.json                # Project dependencies and npm scripts
 └── README.md                   # This frontend documentation file
@@ -172,10 +179,9 @@ VITE_API_URL=http://192.168.1.100:5000
    - Exposes `login()`, `register()`, and `logout()` helpers.
 
 2. **`SocketContext`** ([`src/context/SocketContext.jsx`](src/context/SocketContext.jsx)):
-   - Instantiates native WebSocket connection to `ws://<HOST>:5000/ws?token=<JWT>` when authenticated.
-   - Maintains a set of currently online user IDs (`onlineUserIds`).
-   - Handles automatic reconnection with exponential backoff if the socket is unexpectedly severed.
-   - Exposes `sendMessage(receiverId, content)`, `isUserOnline(userId)`, and `addMessageListener(fn)`.
+   - Instantiates native WebSocket connection to `ws://<HOST>:5000/ws?token=<JWT>` only while the app is actively visible and focused on-screen (`document.visibilityState === 'visible'` and `document.hasFocus()`).
+   - Immediately sends `presence:status` (`active: false`) and closes the socket when switching tabs, entering Recent Apps (`blur`), minimizing, or backgrounding, and reconnects automatically when returning on-screen.
+   - Maintains a set of currently online user IDs (`onlineUserIds`) and exposes `sendMessage(receiverId, content, extra)`, `isUserOnline(userId)`, and `addMessageListener(fn)`.
 
 ---
 
