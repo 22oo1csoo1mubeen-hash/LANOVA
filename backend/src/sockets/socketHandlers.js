@@ -64,6 +64,10 @@ export async function handleSocketMessage(ws, user, rawData) {
         await handlePresenceStatus(ws, user, payload);
         break;
 
+      case 'ping':
+        connectionManager.send(ws, { type: 'pong' });
+        break;
+
       default:
         connectionManager.send(ws, {
           type: 'error',

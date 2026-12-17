@@ -16,17 +16,14 @@ export function getWebSocketUrl(token, isActive = true) {
   return query ? `${baseWs}?${query}` : baseWs;
 }
 
-function isAppOnScreen({ requireFocus = true } = {}) {
+function isAppOnScreen() {
   if (typeof document === 'undefined') return true;
-  if (document.visibilityState !== 'visible' || document.hidden) {
-    return false;
-  }
-  if (!requireFocus) return true;
-  return typeof document.hasFocus === 'function' ? document.hasFocus() : true;
+  return document.visibilityState === 'visible' && !document.hidden;
 }
 
 export function SocketProvider({ children }) {
   const { token, user } = useAuth();
+  const userId = user?.id || null;
   const [isConnected, setIsConnected] = useState(false);
   const [connectionVersion, setConnectionVersion] = useState(0);
   const [onlineUserIds, setOnlineUserIds] = useState(new Set());
@@ -73,7 +70,7 @@ export function SocketProvider({ children }) {
   }, []);
 
   const connect = useCallback(() => {
-    if (!token || !user || !isAppOnScreen()) return;
+    if (!token || !userId || !isAppOnScreen()) return;
 
     if (
       socketRef.current &&
@@ -171,27 +168,18 @@ export function SocketProvider({ children }) {
     } catch (err) {
       console.error('[LANOVA WebSocket] Failed to initiate WebSocket connection:', err);
     }
-  }, [token, user]);
+  }, [token, userId]);
 
   useEffect(() => {
     connectRef.current = connect;
   }, [connect]);
 
   useEffect(() => {
-    let mountFocusCheckTimer = null;
-
-    if (token && user) {
-      if (isAppOnScreen({ requireFocus: true })) {
+    if (token && userId) {
+      if (isAppOnScreen()) {
         connect();
       } else {
-        disconnectSocket('Mounted while hidden or unfocused');
-        if (isAppOnScreen({ requireFocus: false })) {
-          mountFocusCheckTimer = setTimeout(() => {
-            if (isAppOnScreen({ requireFocus: true })) {
-              connectRef.current?.();
-            }
-          }, 150);
-        }
+        disconnectSocket('Mounted while hidden');
       }
     } else {
       disconnectSocket('User logged out');
@@ -202,7 +190,7 @@ export function SocketProvider({ children }) {
     };
 
     const handleVisible = () => {
-      if (!token || !user || !isAppOnScreen()) return;
+      if (!token || !userId || !isAppOnScreen()) return;
       isExplicitCloseRef.current = false;
       if (
         !socketRef.current ||
@@ -227,10 +215,20 @@ export function SocketProvider({ children }) {
       }
     };
 
+    const keepAliveTimer = setInterval(() => {
+      if (
+        isAppOnScreen() &&
+        socketRef.current &&
+        socketRef.current.readyState === WebSocket.OPEN
+      ) {
+        try {
+          socketRef.current.send(JSON.stringify({ type: 'ping' }));
+        } catch {}
+      }
+    }, 25000);
+
     window.addEventListener('pagehide', handleHidden);
     window.addEventListener('beforeunload', handleHidden);
-    window.addEventListener('blur', handleHidden);
-    window.addEventListener('focus', handleVisible);
     window.addEventListener('pageshow', handleVisible);
     window.addEventListener('online', handleVisible);
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -238,13 +236,9 @@ export function SocketProvider({ children }) {
     document.addEventListener('resume', handleVisible);
 
     return () => {
-      if (mountFocusCheckTimer) {
-        clearTimeout(mountFocusCheckTimer);
-      }
+      clearInterval(keepAliveTimer);
       window.removeEventListener('pagehide', handleHidden);
       window.removeEventListener('beforeunload', handleHidden);
-      window.removeEventListener('blur', handleHidden);
-      window.removeEventListener('focus', handleVisible);
       window.removeEventListener('pageshow', handleVisible);
       window.removeEventListener('online', handleVisible);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -252,7 +246,7 @@ export function SocketProvider({ children }) {
       document.removeEventListener('resume', handleVisible);
       disconnectSocket('Component unmounted');
     };
-  }, [token, user, connect, disconnectSocket]);
+  }, [token, userId, connect, disconnectSocket]);
 
   const sendMessage = useCallback((receiverId, content, extra = {}) => {
     if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {

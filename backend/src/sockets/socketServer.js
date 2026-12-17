@@ -17,22 +17,22 @@ export function initSocketServer(server) {
 
   console.log('[LANOVA WebSocket] Server attached at path /ws');
 
-  // Heartbeat / ping-pong every 10 seconds to rapidly clean up dead TCP sockets
+  // Heartbeat / ping-pong every 15 seconds; terminate after 2 consecutive missed pongs (~30s)
   heartbeatInterval = setInterval(() => {
     wss.clients.forEach((ws) => {
-      if (ws.isAlive === false) {
+      if (ws.missedPings >= 2) {
         console.log('[LANOVA WebSocket] Terminating unresponsive client connection');
         return ws.terminate();
       }
-      ws.isAlive = false;
+      ws.missedPings = (ws.missedPings || 0) + 1;
       ws.ping();
     });
-  }, 10000);
+  }, 15000);
 
   wss.on('connection', async (ws, req) => {
-    ws.isAlive = true;
+    ws.missedPings = 0;
     ws.on('pong', () => {
-      ws.isAlive = true;
+      ws.missedPings = 0;
     });
 
     let authenticatedUser = null;
@@ -124,6 +124,7 @@ function setupAuthenticatedSocket(ws, user, isActive = true) {
 
   // Listen for application messages
   ws.on('message', (rawData) => {
+    ws.missedPings = 0;
     handleSocketMessage(ws, user, rawData);
   });
 
