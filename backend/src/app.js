@@ -113,13 +113,21 @@ app.get('/uploads/:filename', async (req, res, next) => {
         }
         res.setHeader('Content-Length', fileDoc.length);
 
-        // Re-cache to local disk in background
-        const downloadStream = gfs.openDownloadStreamByName(filename);
-        const diskCacheStream = fs.createWriteStream(filePath);
-        downloadStream.pipe(diskCacheStream).on('error', () => {});
-
-        // Stream file content directly to client response
+        // Stream once from GridFS to both the client response and local disk cache
         const clientStream = gfs.openDownloadStreamByName(filename);
+        const diskCacheStream = fs.createWriteStream(filePath);
+        diskCacheStream.on('error', () => {});
+
+        clientStream.on('error', (streamErr) => {
+          console.warn(`[Upload Stream] GridFS stream error for ${filename}:`, streamErr.message);
+          diskCacheStream.destroy();
+          if (!res.headersSent) {
+            return res.status(404).end();
+          }
+          res.destroy();
+        });
+
+        clientStream.pipe(diskCacheStream);
         return clientStream.pipe(res);
       }
     }

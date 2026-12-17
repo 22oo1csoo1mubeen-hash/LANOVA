@@ -339,7 +339,9 @@ async function handleSendMessage(ws, sender, payload) {
       }
       replyTo = {
         messageId: sourceMessage._id.toString(),
-        content: sourceMessage.content || (sourceMessage.imageUrl ? 'Photo' : 'File'),
+        content: sourceMessage.deletedAt
+          ? 'This message was deleted'
+          : sourceMessage.content || (sourceMessage.imageUrl ? 'Photo' : 'File'),
         senderId: sourceMessage.sender.toString(),
       };
     }

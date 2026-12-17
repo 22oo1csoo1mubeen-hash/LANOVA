@@ -42,11 +42,12 @@ async function runTest() {
 
   // 3. Delete file from local disk to simulate Render container restart/wipe
   const diskFilename = path.basename(uploadData.fileUrl);
-  const localDiskPath = path.resolve(__dirname, '../../uploads', diskFilename);
-  if (fs.existsSync(localDiskPath)) {
-    fs.unlinkSync(localDiskPath);
-    console.log('Simulated Render ephemeral disk wipe: deleted', diskFilename, 'from disk');
+  const localDiskPath = path.resolve(__dirname, '../uploads', diskFilename);
+  if (!fs.existsSync(localDiskPath)) {
+    throw new Error(`Expected uploaded file on disk at ${localDiskPath}`);
   }
+  fs.unlinkSync(localDiskPath);
+  console.log('Simulated Render ephemeral disk wipe: deleted', diskFilename, 'from disk');
 
   // 4. Request file via GET /uploads/:filename (inline)
   const inlineRes = await fetch(`${BASE_URL}${uploadData.fileUrl}`);
@@ -69,6 +70,11 @@ async function runTest() {
     throw new Error(`Expected attachment disposition, got: ${disp}`);
   }
   console.log('✓ Successfully downloaded file from GridFS with Content-Disposition attachment!');
+
+  // Clean up re-cached disk artifact created by test
+  if (fs.existsSync(localDiskPath)) {
+    fs.unlinkSync(localDiskPath);
+  }
 
   console.log('ALL GRIDFS PERSISTENCE TESTS PASSED!');
 }
